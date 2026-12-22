@@ -135,4 +135,22 @@ class MiWearProtocolTest {
         assertTrue("000102030405060708090a0b0c0d0e0f" in hexes)
         assertTrue("abcdef0123456789abcdef0123456789" in hexes)
     }
+
+    @Test
+    fun testBuildLaunchAppEncodesPageNameAndOptionalFallback() {
+        val ref = com.bandnotes.app.protocol.RpkRef("com.band11.notes", ByteArray(20) { 0xAB.toByte() })
+
+        val withPage = MiWearProtobuf.buildLaunchApp(ref, "pages/home")
+        val pkt1 = MiWearProtobuf.parsePacket(withPage)!!
+        val rpk1 = ProtoReader.parse(pkt1.firstBytes(22)!!)!!
+        val launch1 = ProtoReader.parse(rpk1.first { it.number == 6 }.bytes!!)!!
+        val pageStr = launch1.first { it.number == 2 }.bytes!!.toString(Charsets.UTF_8)
+        assertEquals("pages/home", pageStr)
+
+        val defaultEntry = MiWearProtobuf.buildLaunchApp(ref, null)
+        val pkt2 = MiWearProtobuf.parsePacket(defaultEntry)!!
+        val rpk2 = ProtoReader.parse(pkt2.firstBytes(22)!!)!!
+        val launch2 = ProtoReader.parse(rpk2.first { it.number == 6 }.bytes!!)!!
+        assertNull(launch2.firstOrNull { it.number == 2 })
+    }
 }

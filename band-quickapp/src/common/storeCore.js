@@ -173,8 +173,8 @@ export function normalizeReaderBlocks(doc) {
 
         out.push({
           t: 'table',
-          tw: Math.max(188, totalW),
-          wide: totalW > 188 ? 1 : 0,
+          tw: Math.max(174, totalW),
+          wide: totalW > 174 ? 1 : 0,
           hc,
           rc
         })

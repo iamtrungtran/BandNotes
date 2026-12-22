@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
@@ -75,6 +76,7 @@ fun ConnectionScreen(
     onDisconnect: () -> Unit,
     onInstallBundledRpk: () -> Unit,
     onExportBundledRpk: () -> Unit,
+    onLaunchBandApp: () -> Unit,
     onPickCustomRpk: () -> Unit,
     onTriggerSync: () -> Unit
 ) {
@@ -299,6 +301,16 @@ fun ConnectionScreen(
                 }
 
                 OutlinedButton(
+                    onClick = onLaunchBandApp,
+                    enabled = bleState.connectionState.isReady && !bleState.isProbing && !bleState.isInstallingRpk && bleState.targetAppRef != null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Mở BandNotes trên đồng hồ (LaunchApp)")
+                }
+
+                OutlinedButton(
                     onClick = onPickCustomRpk,
                     enabled = canInstall,
                     modifier = Modifier.fillMaxWidth()
@@ -307,6 +319,12 @@ fun ConnectionScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Chọn file .rpk từ bộ nhớ máy...")
                 }
+
+                Text(
+                    text = "Hỗ trợ màn hình Band 9 (192×490) và Band 10/11 (212×520). Trên Band 9 Quốc tế, nếu không thấy icon ở màn hình chính, hãy bấm 'Mở BandNotes trên đồng hồ' ở trên hoặc kiểm tra Mi Fitness → Hệ thống → Sắp xếp ứng dụng.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 if (bleState.isInstallingRpk) {
                     LinearProgressIndicator(

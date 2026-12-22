@@ -161,14 +161,14 @@ export default {
 
 <style>
 .root {
-  width: 212px;
-  height: 520px;
+  width: 100%;
+  height: 100%;
   background-color: #000000;
   flex-direction: column;
-  padding-top: 34px;
-  padding-bottom: 28px;
-  padding-left: 10px;
-  padding-right: 10px;
+  padding-top: 30px;
+  padding-bottom: 24px;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .header {
@@ -204,9 +204,9 @@ export default {
 }
 
 .chip {
-  width: 92px;
-  height: 32px;
-  border-radius: 16px;
+  width: 84px;
+  height: 30px;
+  border-radius: 15px;
   background-color: #18181b;
   justify-content: center;
   align-items: center;
@@ -268,42 +268,42 @@ export default {
 
 .note-scroll {
   flex: 1;
-  width: 192px;
+  width: 176px;
   flex-direction: column;
   align-items: center;
 }
 
 .card {
-  width: 188px;
+  width: 172px;
   background-color: #18181c;
   border-radius: 14px;
-  padding: 10px;
+  padding: 9px;
   margin-bottom: 8px;
   flex-direction: column;
 }
 
 .card-top {
-  width: 168px;
+  width: 154px;
   flex-direction: row;
   align-items: flex-start;
 }
 
 .pin-star {
   color: #f5c451;
-  font-size: 16px;
+  font-size: 15px;
   margin-right: 4px;
 }
 
 .card-title {
   color: #f4f4f5;
-  font-size: 18px;
+  font-size: 17px;
   lines: 2;
   text-overflow: ellipsis;
-  width: 150px;
+  width: 136px;
 }
 
 .card-meta {
-  width: 168px;
+  width: 154px;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
@@ -353,9 +353,9 @@ export default {
 }
 
 .sync-btn {
-  width: 150px;
-  height: 34px;
-  border-radius: 17px;
+  width: 142px;
+  height: 32px;
+  border-radius: 16px;
   background-color: #18181b;
   flex-direction: row;
   justify-content: center;

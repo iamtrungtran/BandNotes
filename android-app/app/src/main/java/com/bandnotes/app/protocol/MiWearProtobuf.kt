@@ -263,13 +263,15 @@ object MiWearProtobuf {
         }
     }.toByteArray()
 
-    fun buildLaunchApp(ref: RpkRef): ByteArray = ProtoWriter().apply {
+    fun buildLaunchApp(ref: RpkRef, pageName: String? = "pages/home"): ByteArray = ProtoWriter().apply {
         writeUInt32(1, CommandType.THIRD_PARTY_APP.toLong())
         writeUInt32(2, 4)
         writeMessage(22) {
             writeMessage(6) {
                 writeRpkRef(1, ref)
-                writeString(2, ref.packageName)
+                if (!pageName.isNullOrEmpty()) {
+                    writeString(2, pageName)
+                }
             }
         }
     }.toByteArray()

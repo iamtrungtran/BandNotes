@@ -370,6 +370,19 @@ private fun BandNotesAppRoot(
                     onExportBundledRpk = {
                         shareBundledRpk()?.let { err -> alertMessage = err }
                     },
+                    onLaunchBandApp = {
+                        scope.launch {
+                            runCatching { ble.launchTargetApp() }
+                                .onSuccess { opened ->
+                                    alertMessage = if (opened) {
+                                        "Đã mở BandNotes trên màn hình đồng hồ (nhận phản hồi 20/6)!"
+                                    } else {
+                                        "Đã gửi lệnh mở BandNotes (20/4). Nếu đồng hồ chưa tự bật màn hình, hãy kiểm tra mục Sắp xếp ứng dụng trong Mi Fitness."
+                                    }
+                                }
+                                .onFailure { alertMessage = it.message ?: "Không mở được BandNotes trên đồng hồ." }
+                        }
+                    },
                     onPickCustomRpk = { customRpkLauncher.launch(arrayOf("*/*")) },
                     onTriggerSync = { triggerSync() }
                 )

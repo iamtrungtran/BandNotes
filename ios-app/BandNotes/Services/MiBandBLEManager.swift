@@ -487,6 +487,8 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         }
         let apps = MiWearProtobuf.parseAppList(resp)
         self.installedApps = apps
+        let summary = apps.map { "\($0.packageName)(v\($0.versionCode))" }.joined(separator: ", ")
+        log("GetAppList: [\(summary)]")
         if let found = apps.first(where: { $0.packageName == Self.targetPackageName }) {
             self.targetAppRef = found.ref
             log("Đã thấy BandNotes v\(found.versionCode) trên đồng hồ.")
@@ -618,10 +620,51 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
         self.targetAppRef = confirmedApp.ref
         log("Cài đặt THÀNH CÔNG \(confirmedApp.name) v\(confirmedApp.versionCode)!")
 
-        try? sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: confirmedApp.ref), label: "LaunchApp")
+        let launched = (try? await sendLaunchAndWaitForStatus(ref: confirmedApp.ref)) ?? false
         try? sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: confirmedApp.ref, status: 1), label: "PhoneAppStatus(1)")
         interconnectOpen = true
+        if !launched {
+            log("Lưu ý: Thiết bị chưa tự báo 20/6 sau LaunchApp — hãy bấm 'Mở BandNotes trên đồng hồ' hoặc mở app trực tiếp trên cổ tay.")
+        }
         return confirmedApp
+    }
+
+    // MARK: - Launch QuickApp (Band 9 requires valid pageName="pages/home" or omitted field 2)
+    private func sendLaunchAndWaitForStatus(ref: RpkRef) async throws -> Bool {
+        log("TX LaunchApp (20/4) page=pages/home...")
+        try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, pageName: "pages/home"), label: "LaunchApp(pages/home)")
+        if (try? await packetWaiter.wait(timeoutSeconds: 1.8, description: "AppStatusRequest (20/6)") { pkt in
+            pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
+        }) != nil {
+            return true
+        }
+
+        log("Thử lại LaunchApp (20/4) không kèm pageName (trang mặc định)...")
+        try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref, pageName: nil), label: "LaunchApp(default)")
+        if (try? await packetWaiter.wait(timeoutSeconds: 1.8, description: "AppStatusRequest (20/6)") { pkt in
+            pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
+        }) != nil {
+            return true
+        }
+        return false
+    }
+
+    public func launchTargetApp(packageName: String = MiBandBLEManager.targetPackageName) async throws -> Bool {
+        guard connectionState.isReady else { throw MiWearProtocolError.notConnected }
+        if targetAppRef == nil || targetAppRef?.packageName != packageName {
+            let apps = try await refreshInstalledApps()
+            guard let found = apps.first(where: { $0.packageName == packageName }) else {
+                throw MiWearProtocolError.interconnectFailed("Chưa cài QuickApp \(packageName) trên đồng hồ.")
+            }
+            targetAppRef = found.ref
+        }
+        guard let ref = targetAppRef else {
+            throw MiWearProtocolError.interconnectFailed("Thiếu RpkRef cho \(packageName).")
+        }
+        let acked = try await sendLaunchAndWaitForStatus(ref: ref)
+        try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
+        interconnectOpen = true
+        return acked
     }
 
     // MARK: - Interconnect Channel (20/4, 20/6, 20/7, 20/8, 20/9)
@@ -642,10 +685,7 @@ public final class MiBandBLEManager: NSObject, ObservableObject {
 
         if !interconnectOpen {
             log("Mở QuickApp \(ref.packageName) (20/4) & bắt tay Interconnect (20/7)...")
-            try sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref: ref), label: "LaunchApp")
-            _ = try? await packetWaiter.wait(timeoutSeconds: 2.5, description: "AppStatusRequest (20/6)") { pkt in
-                pkt.type == MiWearProtobuf.CommandType.thirdPartyApp && pkt.subtype == 6
-            }
+            _ = try? await sendLaunchAndWaitForStatus(ref: ref)
             try sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref: ref, status: 1), label: "PhoneAppStatus(1)")
             interconnectOpen = true
             try await Task.sleep(nanoseconds: 500_000_000)

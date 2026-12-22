@@ -11,7 +11,7 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.1.0'
+const APP_VERSION = '1.2.1'
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,

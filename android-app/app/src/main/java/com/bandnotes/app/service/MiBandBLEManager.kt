@@ -665,6 +665,8 @@ class MiBandBLEManager(private val context: Context) {
             pkt.type == MiWearProtobuf.CommandType.THIRD_PARTY_APP && pkt.subtype == 0
         }
         val apps = MiWearProtobuf.parseAppList(resp)
+        val summary = apps.joinToString(", ") { "${it.packageName}(v${it.versionCode})" }
+        log("GetAppList: [$summary]")
         val found = apps.firstOrNull { it.packageName == TARGET_PACKAGE_NAME }
         targetAppRef = found?.ref
         if (found != null) {
@@ -779,13 +781,50 @@ class MiBandBLEManager(private val context: Context) {
             _state.update { it.copy(installedApps = apps, targetAppRef = confirmed.ref) }
             log("Cài đặt THÀNH CÔNG ${confirmed.name} v${confirmed.versionCode}!")
 
-            runCatching { sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(confirmed.ref), "LaunchApp") }
+            val launched = runCatching { sendLaunchAndWaitForStatus(confirmed.ref) }.getOrDefault(false)
             runCatching { sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(confirmed.ref, 1), "PhoneAppStatus(1)") }
             interconnectOpen = true
+            if (!launched) {
+                log("Lưu ý: Thiết bị chưa tự báo 20/6 sau LaunchApp — hãy bấm 'Mở BandNotes trên đồng hồ' hoặc mở app trên cổ tay.")
+            }
             return confirmed
         } finally {
             _state.update { it.copy(isInstallingRpk = false, installStatusText = "") }
         }
+    }
+
+    private suspend fun sendLaunchAndWaitForStatus(ref: RpkRef): Boolean {
+        log("TX LaunchApp (20/4) page=pages/home...")
+        sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref, "pages/home"), "LaunchApp(pages/home)")
+        val got1 = runCatching {
+            waitForPacket(1800L, "AppStatusRequest (20/6)") { pkt ->
+                pkt.type == MiWearProtobuf.CommandType.THIRD_PARTY_APP && pkt.subtype == 6
+            }
+        }.isSuccess
+        if (got1) return true
+
+        log("Thử lại LaunchApp (20/4) không kèm pageName (trang mặc định)...")
+        sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref, null), "LaunchApp(default)")
+        return runCatching {
+            waitForPacket(1800L, "AppStatusRequest (20/6)") { pkt ->
+                pkt.type == MiWearProtobuf.CommandType.THIRD_PARTY_APP && pkt.subtype == 6
+            }
+        }.isSuccess
+    }
+
+    suspend fun launchTargetApp(packageName: String = TARGET_PACKAGE_NAME): Boolean {
+        if (!_state.value.connectionState.isReady) throw IllegalStateException("Chưa kết nối với thiết bị.")
+        if (targetAppRef == null || targetAppRef?.packageName != packageName) {
+            val apps = refreshInstalledApps()
+            val found = apps.firstOrNull { it.packageName == packageName }
+                ?: throw IllegalStateException("Chưa cài QuickApp $packageName trên đồng hồ.")
+            targetAppRef = found.ref
+        }
+        val ref = targetAppRef ?: throw IllegalStateException("Thiếu RpkRef cho $packageName.")
+        val acked = sendLaunchAndWaitForStatus(ref)
+        sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref, 1), "PhoneAppStatus(1)")
+        interconnectOpen = true
+        return acked
     }
 
     // MARK: - Interconnect Channel (20/4, 20/6, 20/7, 20/8, 20/9)
@@ -801,12 +840,7 @@ class MiBandBLEManager(private val context: Context) {
 
         if (!interconnectOpen) {
             log("Mở QuickApp ${ref.packageName} (20/4) & bắt tay Interconnect (20/7)...")
-            sendEncryptedProtobuf(MiWearProtobuf.buildLaunchApp(ref), "LaunchApp")
-            runCatching {
-                waitForPacket(2500L, "AppStatusRequest (20/6)") { pkt ->
-                    pkt.type == MiWearProtobuf.CommandType.THIRD_PARTY_APP && pkt.subtype == 6
-                }
-            }
+            runCatching { sendLaunchAndWaitForStatus(ref) }
             sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref, 1), "PhoneAppStatus(1)")
             interconnectOpen = true
             delay(500L)

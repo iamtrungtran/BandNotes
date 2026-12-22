@@ -206,18 +206,18 @@ export default {
 
 <style>
 .root {
-  width: 212px;
-  height: 520px;
+  width: 100%;
+  height: 100%;
   background-color: #000000;
   flex-direction: column;
-  padding-top: 32px;
-  padding-bottom: 26px;
-  padding-left: 10px;
-  padding-right: 10px;
+  padding-top: 30px;
+  padding-bottom: 24px;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .top-bar {
-  width: 192px;
+  width: 176px;
   flex-direction: row;
   align-items: center;
   margin-bottom: 8px;
@@ -227,9 +227,9 @@ export default {
 }
 
 .back-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 16px;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
   background-color: #18181b;
   justify-content: center;
   align-items: center;
@@ -238,46 +238,46 @@ export default {
 
 .back-icon {
   color: #ffffff;
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .title-wrap {
-  width: 152px;
+  width: 138px;
   flex-direction: column;
 }
 
 .doc-title {
   color: #ffffff;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: bold;
   lines: 1;
   text-overflow: ellipsis;
-  width: 152px;
+  width: 138px;
 }
 
 .doc-tag {
   color: #38bdf8;
-  font-size: 12px;
+  font-size: 11px;
   lines: 1;
   text-overflow: ellipsis;
-  width: 152px;
+  width: 138px;
 }
 
 .reader-scroll {
   flex: 1;
-  width: 192px;
+  width: 176px;
   flex-direction: column;
 }
 
 .block-wrap {
-  width: 190px;
+  width: 174px;
   flex-direction: column;
   margin-bottom: 10px;
 }
 
 /* Headings */
 .h1-box {
-  width: 190px;
+  width: 174px;
   flex-direction: column;
   margin-top: 4px;
 }
@@ -285,208 +285,208 @@ export default {
 .h1-text {
   color: #38bdf8;
   font-weight: bold;
-  width: 190px;
+  width: 174px;
 }
 
 .h1-line {
-  width: 190px;
+  width: 174px;
   height: 1px;
   background-color: #164e63;
   margin-top: 4px;
 }
 
 .h2-box {
-  width: 190px;
+  width: 174px;
   margin-top: 3px;
 }
 
 .h2-text {
   color: #f5c451;
   font-weight: bold;
-  width: 190px;
+  width: 174px;
 }
 
 .h3-box {
-  width: 190px;
+  width: 174px;
   margin-top: 2px;
 }
 
 .h3-text {
   color: #ffffff;
   font-weight: bold;
-  width: 190px;
+  width: 174px;
 }
 
 .bold-box {
-  width: 190px;
+  width: 174px;
 }
 
 .bold-text {
   color: #ffffff;
   font-weight: bold;
-  width: 190px;
+  width: 174px;
 }
 
 /* Paragraphs */
 .para-box {
-  width: 190px;
+  width: 174px;
   flex-direction: column;
 }
 
 .lead-label {
   color: #38bdf8;
   font-weight: bold;
-  width: 190px;
+  width: 174px;
   margin-bottom: 2px;
 }
 
 .para-text {
   color: #e4e4e7;
-  width: 190px;
+  width: 174px;
 }
 
 /* Lists & Checklists */
 .li-row {
-  width: 190px;
+  width: 174px;
   flex-direction: row;
   align-items: flex-start;
 }
 
 .li-row-sub {
-  width: 190px;
-  padding-left: 12px;
+  width: 174px;
+  padding-left: 10px;
   flex-direction: row;
   align-items: flex-start;
 }
 
 .li-marker {
-  width: 22px;
-  color: #38bdf8;
-  font-size: 16px;
-  font-weight: bold;
-}
-
-.li-marker-sub {
   width: 20px;
-  color: #f5c451;
+  color: #38bdf8;
   font-size: 15px;
   font-weight: bold;
 }
 
+.li-marker-sub {
+  width: 18px;
+  color: #f5c451;
+  font-size: 14px;
+  font-weight: bold;
+}
+
 .li-body {
-  width: 166px;
+  width: 152px;
   flex-direction: column;
 }
 
 .li-body-sub {
-  width: 154px;
+  width: 142px;
   flex-direction: column;
 }
 
 .li-label {
   color: #ffffff;
   font-weight: bold;
-  width: 166px;
+  width: 152px;
 }
 
 .li-label-sub {
   color: #ffffff;
   font-weight: bold;
-  width: 152px;
+  width: 140px;
 }
 
 .li-text {
   color: #e4e4e7;
-  width: 166px;
+  width: 152px;
 }
 
 .li-text-sub {
   color: #e4e4e7;
-  width: 152px;
+  width: 140px;
 }
 
 .todo-done-icon {
-  width: 22px;
+  width: 20px;
   color: #22c55e;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: bold;
 }
 
 .todo-open-icon {
-  width: 22px;
+  width: 20px;
   color: #71717a;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: bold;
 }
 
 .todo-done-text {
   color: #8b8b94;
-  width: 164px;
+  width: 150px;
 }
 
 .todo-open-text {
   color: #f4f4f5;
-  width: 164px;
+  width: 150px;
 }
 
 /* Blockquote */
 .quote-box {
-  width: 190px;
+  width: 174px;
   background-color: #111924;
   border-radius: 8px;
   flex-direction: row;
   align-items: stretch;
   padding-top: 6px;
   padding-bottom: 6px;
-  padding-right: 8px;
+  padding-right: 6px;
 }
 
 .quote-bar {
   width: 3px;
   background-color: #38bdf8;
-  margin-right: 8px;
+  margin-right: 7px;
   border-radius: 2px;
 }
 
 .quote-content {
-  width: 171px;
+  width: 156px;
   flex-direction: column;
 }
 
 .quote-label {
   color: #38bdf8;
   font-weight: bold;
-  width: 171px;
+  width: 156px;
   margin-bottom: 2px;
 }
 
 .quote-text {
   color: #cbd5e1;
-  width: 171px;
+  width: 156px;
 }
 
 /* Code / Formula */
 .code-box {
-  width: 190px;
+  width: 174px;
   background-color: #18181c;
   border-radius: 8px;
-  padding: 8px;
+  padding: 7px;
   flex-direction: column;
 }
 
 .code-text {
   color: #86efac;
-  width: 174px;
+  width: 160px;
 }
 
 /* Horizontal-Scroll Table */
 .table-wrap {
-  width: 190px;
+  width: 174px;
   flex-direction: column;
 }
 
 .table-scroll {
-  width: 190px;
+  width: 174px;
   background-color: #0c0c0f;
   border-radius: 8px;
   border-width: 1px;
@@ -538,13 +538,13 @@ export default {
   color: #71717a;
   font-size: 11px;
   text-align: center;
-  width: 190px;
+  width: 174px;
   margin-top: 3px;
 }
 
 /* Divider */
 .hr-line {
-  width: 190px;
+  width: 174px;
   height: 1px;
   background-color: #2e2e36;
   margin-top: 4px;
@@ -573,7 +573,7 @@ export default {
 .code-l { font-size: 17px; line-height: 24px; }
 
 .end-spacer {
-  width: 190px;
+  width: 174px;
   padding-top: 8px;
   padding-bottom: 16px;
   justify-content: center;
@@ -598,16 +598,16 @@ export default {
 }
 
 .bottom-bar {
-  width: 192px;
+  width: 176px;
   flex-direction: row;
   justify-content: space-between;
   margin-top: 8px;
 }
 
 .ctrl-btn {
-  width: 92px;
-  height: 34px;
-  border-radius: 17px;
+  width: 84px;
+  height: 32px;
+  border-radius: 16px;
   background-color: #18181b;
   justify-content: center;
   align-items: center;

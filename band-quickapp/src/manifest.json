@@ -1,8 +1,8 @@
 {
   "package": "com.band11.notes",
   "name": "BandNotes",
-  "versionName": "1.1.0",
-  "versionCode": 5,
+  "versionName": "1.2.1",
+  "versionCode": 6,
   "minPlatformVersion": 1000,
   "icon": "/common/logo.png",
   "deviceTypeList": [
@@ -30,7 +30,7 @@
   ],
   "config": {
     "logLevel": "log",
-    "designWidth": 212
+    "designWidth": 192
   },
   "router": {
     "entry": "pages/home",

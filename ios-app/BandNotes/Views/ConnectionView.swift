@@ -258,6 +258,13 @@ public struct ConnectionView: View {
             }
 
             Button {
+                launchBandNotesOnWatch()
+            } label: {
+                Label("Mở BandNotes trên đồng hồ (LaunchApp)", systemImage: "play.circle.fill")
+            }
+            .disabled(!ble.connectionState.isReady || ble.isProbing || ble.isInstallingRpk || ble.targetAppRef == nil)
+
+            Button {
                 openRpkFilePicker()
             } label: {
                 Label("Chọn file .rpk từ ứng dụng Tệp...", systemImage: "doc.badge.plus")
@@ -277,7 +284,7 @@ public struct ConnectionView: View {
         } header: {
             Text("QuickApp trên thiết bị (.rpk)")
         } footer: {
-            Text("File .rpk được biên dịch & ký bằng aiot-toolkit (có META-INF/CERT). Trước khi cài, nhớ vuốt tắt hẳn Mi Fitness để tránh bị cướp phiên BLE.")
+            Text("File .rpk hỗ trợ màn hình Band 9 (192×490) và Band 10/11 (212×520). Trên Band 9 Quốc tế, nếu không thấy icon ở màn hình chính, hãy bấm 'Mở BandNotes trên đồng hồ' ở trên hoặc kiểm tra Mi Fitness → Hệ thống → Sắp xếp ứng dụng.")
         }
     }
 
@@ -426,6 +433,19 @@ public struct ConnectionView: View {
                 }
             } catch is CancellationError {
                 // Superseded by a newer connect attempt
+            } catch {
+                alertMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func launchBandNotesOnWatch() {
+        Task {
+            do {
+                let opened = try await ble.launchTargetApp()
+                alertMessage = opened
+                    ? "Đã mở BandNotes trên màn hình đồng hồ (nhận phản hồi 20/6)!"
+                    : "Đã gửi lệnh mở BandNotes (20/4). Nếu đồng hồ chưa tự bật màn hình, hãy kiểm tra mục Sắp xếp ứng dụng trong Mi Fitness."
             } catch {
                 alertMessage = error.localizedDescription
             }

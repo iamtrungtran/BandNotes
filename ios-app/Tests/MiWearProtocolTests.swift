@@ -293,4 +293,21 @@ final class MiWearProtocolTests: XCTestCase {
         let immediate = await gate.waitForSessionConfig(timeoutSeconds: 0.5)
         XCTAssertTrue(immediate)
     }
+
+    func testBuildLaunchAppEncodesPageNameAndOptionalFallback() throws {
+        let ref = RpkRef(packageName: "com.band11.notes", fingerprint: Data(repeating: 0xAB, count: 20))
+
+        let withPage = MiWearProtobuf.buildLaunchApp(ref: ref, pageName: "pages/home")
+        let pkt1 = try XCTUnwrap(MiWearProtobuf.parsePacket(withPage))
+        let rpk1 = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(pkt1.firstBytes(field: 22))))
+        let launch1 = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(rpk1.first(where: { $0.number == 6 })?.bytes)))
+        let pageBytes = try XCTUnwrap(launch1.first(where: { $0.number == 2 })?.bytes)
+        XCTAssertEqual(String(data: pageBytes, encoding: .utf8), "pages/home")
+
+        let defaultEntry = MiWearProtobuf.buildLaunchApp(ref: ref, pageName: nil)
+        let pkt2 = try XCTUnwrap(MiWearProtobuf.parsePacket(defaultEntry))
+        let rpk2 = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(pkt2.firstBytes(field: 22))))
+        let launch2 = try XCTUnwrap(ProtoReader.parse(try XCTUnwrap(rpk2.first(where: { $0.number == 6 })?.bytes)))
+        XCTAssertNil(launch2.first(where: { $0.number == 2 }))
+    }
 }
