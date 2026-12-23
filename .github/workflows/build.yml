@@ -6,14 +6,138 @@ on:
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Chọn nền tảng cần build'
+        type: choice
+        required: true
+        default: android-only
+        options:
+          - android-only
+          - ios-only
+          - all
+          - quickapp-only
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: write
 
 jobs:
+  detect-changes:
+    name: Detect Required Builds
+    runs-on: ubuntu-latest
+    outputs:
+      quickapp: ${{ steps.plan.outputs.quickapp }}
+      android: ${{ steps.plan.outputs.android }}
+      ios: ${{ steps.plan.outputs.ios }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine which jobs need to run
+        id: plan
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+          DISPATCH_TARGET: ${{ inputs.target }}
+        run: |
+          COMMIT_MSG="$(git log -1 --pretty=%B | tr '[:upper:]' '[:lower:]')"
+          SKIP_IOS=false
+          SKIP_ANDROID=false
+          [[ "$COMMIT_MSG" == *"[skip ios]"* ]] && SKIP_IOS=true
+          [[ "$COMMIT_MSG" == *"[skip android]"* ]] && SKIP_ANDROID=true
+
+          RUN_QUICKAPP=false
+          RUN_ANDROID=false
+          RUN_IOS=false
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$DISPATCH_TARGET" in
+              android-only)
+                RUN_QUICKAPP=true
+                RUN_ANDROID=true
+                ;;
+              ios-only)
+                RUN_QUICKAPP=true
+                RUN_IOS=true
+                ;;
+              quickapp-only)
+                RUN_QUICKAPP=true
+                ;;
+              *)
+                RUN_QUICKAPP=true
+                RUN_ANDROID=true
+                RUN_IOS=true
+                ;;
+            esac
+          elif [[ "$REF_NAME" == refs/tags/v* ]]; then
+            # On version tag releases: build QuickApp + Android + iOS (unless commit has [skip ios] / [skip android])
+            RUN_QUICKAPP=true
+            [ "$SKIP_ANDROID" = "false" ] && RUN_ANDROID=true
+            [ "$SKIP_IOS" = "false" ] && RUN_IOS=true
+          else
+            if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+              CHANGED_FILES="$(git diff --name-only "origin/$BASE_REF...HEAD" || true)"
+            elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+              CHANGED_FILES="$(git diff --name-only "$BEFORE_SHA" HEAD || true)"
+            else
+              CHANGED_FILES="$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git show --pretty="" --name-only HEAD)"
+            fi
+
+            echo "Changed files:"
+            echo "$CHANGED_FILES"
+
+            CHANGED_QUICKAPP=false
+            CHANGED_ANDROID=false
+            CHANGED_IOS=false
+
+            while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              case "$f" in
+                band-quickapp/*) CHANGED_QUICKAPP=true ;;
+                android-app/*)   CHANGED_ANDROID=true ;;
+                ios-app/*)       CHANGED_IOS=true ;;
+                .github/workflows/build.yml)
+                  CHANGED_QUICKAPP=true
+                  CHANGED_ANDROID=true
+                  ;;
+              esac
+            done <<< "$CHANGED_FILES"
+
+            # Smart rule to avoid macOS runner overload:
+            # - Android builds on android-app/ or band-quickapp/ updates (fast Ubuntu runner)
+            # - iOS builds ONLY when ios-app/ changes (or on v* release tags / manual ios-only dispatch)
+            # - Docs / README / banner edits trigger zero builds
+            if [ "$CHANGED_ANDROID" = "true" ] || [ "$CHANGED_QUICKAPP" = "true" ]; then
+              [ "$SKIP_ANDROID" = "false" ] && RUN_ANDROID=true
+            fi
+            if [ "$CHANGED_IOS" = "true" ]; then
+              [ "$SKIP_IOS" = "false" ] && RUN_IOS=true
+            fi
+            if [ "$CHANGED_QUICKAPP" = "true" ] || [ "$RUN_ANDROID" = "true" ] || [ "$RUN_IOS" = "true" ]; then
+              RUN_QUICKAPP=true
+            fi
+          fi
+
+          echo "Plan -> quickapp=$RUN_QUICKAPP, android=$RUN_ANDROID, ios=$RUN_IOS"
+          echo "quickapp=$RUN_QUICKAPP" >> "$GITHUB_OUTPUT"
+          echo "android=$RUN_ANDROID" >> "$GITHUB_OUTPUT"
+          echo "ios=$RUN_IOS" >> "$GITHUB_OUTPUT"
+
   build-quickapp:
     name: Build Vela QuickApp (.rpk)
+    needs: detect-changes
+    if: needs.detect-changes.outputs.quickapp == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,8 +173,10 @@ jobs:
 
   build-ios:
     name: Build & Test iOS (.ipa)
-    needs: build-quickapp
+    needs: [ detect-changes, build-quickapp ]
+    if: needs.detect-changes.outputs.ios == 'true' && needs.build-quickapp.result == 'success'
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -110,7 +236,7 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_IDENTITY="" \
             DEVELOPMENT_TEAM=""
 
           mkdir -p build/Payload
@@ -126,8 +252,10 @@ jobs:
 
   build-android:
     name: Build & Test Android (.apk)
-    needs: build-quickapp
+    needs: [ detect-changes, build-quickapp ]
+    if: needs.detect-changes.outputs.android == 'true' && needs.build-quickapp.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -163,15 +291,23 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [ build-quickapp, build-ios, build-android ]
-    if: github.event_name != 'pull_request'
+    needs: [ detect-changes, build-quickapp, build-ios, build-android ]
+    # Publish whenever QuickApp succeeded and at least one built artifact is ready — never blocked if iOS was skipped or macOS runner was overloaded.
+    if: >-
+      always() &&
+      github.event_name != 'pull_request' &&
+      needs.build-quickapp.result == 'success' &&
+      (needs.build-android.result != 'failure')
     runs-on: ubuntu-latest
     steps:
-      - name: Download all release artifacts
+      - name: Download all built artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-files
           merge-multiple: true
+
+      - name: List artifacts to publish
+        run: ls -lh release-files/
 
       - name: Publish GitHub Release on version tag (v*)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -180,12 +316,9 @@ jobs:
           name: BandNotes ${{ github.ref_name }}
           generate_release_notes: true
           make_latest: true
-          files: |
-            release-files/BandNotes-android.apk
-            release-files/BandNotes-unsigned.ipa
-            release-files/BandNotes.rpk
+          files: release-files/*
 
-      - name: Update 'latest' GitHub Release on main push
+      - name: Update 'latest' GitHub Release on main push or manual dispatch
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
@@ -198,9 +331,6 @@ jobs:
             Bản build tự động mới nhất từ nhánh `main` (commit `${{ github.sha }}`).
 
             - **`BandNotes-android.apk`**: Cài trực tiếp lên điện thoại Android (8.0+, đã nhúng sẵn `BandNotes.rpk`).
-            - **`BandNotes-unsigned.ipa`**: Cài lên iPhone bằng SideStore / AltStore / Sideloadly / ESign / TrollStore (đã nhúng sẵn `BandNotes.rpk`).
+            - **`BandNotes-unsigned.ipa`**: Cài lên iPhone bằng SideStore / AltStore / Sideloadly / ESign / TrollStore (cập nhật khi có thay đổi iOS, phát hành tag `v*`, hoặc chạy thủ công `ios-only`).
             - **`BandNotes.rpk`**: File QuickApp rời cho các dòng Xiaomi Band / Watch chạy Vela OS (dùng khi muốn cài ngoài qua AstroBox).
-          files: |
-            release-files/BandNotes-android.apk
-            release-files/BandNotes-unsigned.ipa
-            release-files/BandNotes.rpk
+          files: release-files/*
