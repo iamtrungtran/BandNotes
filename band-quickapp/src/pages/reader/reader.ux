@@ -1,12 +1,12 @@
 <template>
-  <div class="root">
-    <div class="top-bar">
-      <div class="back-btn" onclick="goBack">
+  <div class="root {{ rootClass }}">
+    <div class="top-bar {{ topBarClass }}">
+      <div class="back-btn {{ backBtnClass }}" onclick="goBack">
         <text class="back-icon">‹</text>
       </div>
-      <div class="title-wrap">
-        <text class="doc-title">{{ title }}</text>
-        <text class="doc-tag" if="{{ tag !== '' }}">#{{ tag }}</text>
+      <div class="title-wrap {{ titleWrapClass }}">
+        <text class="doc-title {{ titleWrapClass }}">{{ title }}</text>
+        <text class="doc-tag {{ titleWrapClass }}" if="{{ tag !== '' }}">#{{ tag }}</text>
       </div>
     </div>
 
@@ -14,69 +14,69 @@
       <text class="empty-text">Văn bản trống</text>
     </div>
 
-    <scroll class="reader-scroll" scroll-y="true" if="{{ blocks.length > 0 }}">
-      <div class="block-wrap" for="{{ (idx, block) in blocks }}">
+    <scroll class="reader-scroll {{ scrollWidthClass }}" scroll-y="true" if="{{ blocks.length > 0 }}">
+      <div class="block-wrap {{ blockWidthClass }}" for="{{ (idx, block) in blocks }}">
         <!-- Heading 1 -->
-        <div class="h1-box" if="{{ block.t === 'h1' }}">
-          <text class="h1-text {{ h1Class }}">{{ block.x }}</text>
-          <div class="h1-line"></div>
+        <div class="h1-box {{ blockWidthClass }}" if="{{ block.t === 'h1' }}">
+          <text class="h1-text {{ blockWidthClass }} {{ h1Class }}">{{ block.x }}</text>
+          <div class="h1-line {{ blockWidthClass }}"></div>
         </div>
 
         <!-- Heading 2 -->
-        <div class="h2-box" if="{{ block.t === 'h2' }}">
-          <text class="h2-text {{ h2Class }}">{{ block.x }}</text>
+        <div class="h2-box {{ blockWidthClass }}" if="{{ block.t === 'h2' }}">
+          <text class="h2-text {{ blockWidthClass }} {{ h2Class }}">{{ block.x }}</text>
         </div>
 
         <!-- Heading 3 -->
-        <div class="h3-box" if="{{ block.t === 'h3' }}">
-          <text class="h3-text {{ fontClass }}">{{ block.x }}</text>
+        <div class="h3-box {{ blockWidthClass }}" if="{{ block.t === 'h3' }}">
+          <text class="h3-text {{ blockWidthClass }} {{ fontClass }}">{{ block.x }}</text>
         </div>
 
         <!-- Full-line bold -->
-        <div class="bold-box" if="{{ block.t === 'bold' }}">
-          <text class="bold-text {{ fontClass }}">{{ block.x }}</text>
+        <div class="bold-box {{ blockWidthClass }}" if="{{ block.t === 'bold' }}">
+          <text class="bold-text {{ blockWidthClass }} {{ fontClass }}">{{ block.x }}</text>
         </div>
 
         <!-- Paragraph (with optional bold lead-in label) -->
-        <div class="para-box" if="{{ block.t === 'p' }}">
-          <text class="lead-label {{ fontClass }}" if="{{ block.l !== '' }}">{{ block.l }}</text>
-          <text class="para-text {{ fontClass }}">{{ block.x }}</text>
+        <div class="para-box {{ blockWidthClass }}" if="{{ block.t === 'p' }}">
+          <text class="lead-label {{ blockWidthClass }} {{ fontClass }}" if="{{ block.l !== '' }}">{{ block.l }}</text>
+          <text class="para-text {{ blockWidthClass }} {{ fontClass }}">{{ block.x }}</text>
         </div>
 
         <!-- Bullet / Numbered List (2 indent levels) -->
-        <div class="{{ block.i === 1 ? 'li-row-sub' : 'li-row' }}" if="{{ block.t === 'li' }}">
+        <div class="{{ block.i === 1 ? 'li-row-sub' : 'li-row' }} {{ blockWidthClass }}" if="{{ block.t === 'li' }}">
           <text class="{{ block.i === 1 ? 'li-marker-sub' : 'li-marker' }}">{{ block.m }}</text>
-          <div class="{{ block.i === 1 ? 'li-body-sub' : 'li-body' }}">
-            <text class="{{ block.i === 1 ? 'li-label-sub' : 'li-label' }} {{ subFontClass }}" if="{{ block.l !== '' }}">{{ block.l }}</text>
-            <text class="{{ block.i === 1 ? 'li-text-sub' : 'li-text' }} {{ subFontClass }}">{{ block.x }}</text>
+          <div class="{{ block.i === 1 ? 'li-body-sub' : 'li-body' }} {{ listBodyClass }}">
+            <text class="{{ block.i === 1 ? 'li-label-sub' : 'li-label' }} {{ listBodyClass }} {{ subFontClass }}" if="{{ block.l !== '' }}">{{ block.l }}</text>
+            <text class="{{ block.i === 1 ? 'li-text-sub' : 'li-text' }} {{ listBodyClass }} {{ subFontClass }}">{{ block.x }}</text>
           </div>
         </div>
 
         <!-- Checklist Todo -->
-        <div class="{{ block.i === 1 ? 'li-row-sub' : 'li-row' }}" if="{{ block.t === 'todo' }}">
+        <div class="{{ block.i === 1 ? 'li-row-sub' : 'li-row' }} {{ blockWidthClass }}" if="{{ block.t === 'todo' }}">
           <text class="{{ block.c === 1 ? 'todo-done-icon' : 'todo-open-icon' }}">{{ block.c === 1 ? '✓' : '○' }}</text>
-          <div class="{{ block.i === 1 ? 'li-body-sub' : 'li-body' }}">
-            <text class="{{ block.c === 1 ? 'todo-done-text' : 'todo-open-text' }} {{ subFontClass }}">{{ block.x }}</text>
+          <div class="{{ block.i === 1 ? 'li-body-sub' : 'li-body' }} {{ listBodyClass }}">
+            <text class="{{ block.c === 1 ? 'todo-done-text' : 'todo-open-text' }} {{ listBodyClass }} {{ subFontClass }}">{{ block.x }}</text>
           </div>
         </div>
 
         <!-- Blockquote / Callout -->
-        <div class="quote-box" if="{{ block.t === 'quote' }}">
+        <div class="quote-box {{ blockWidthClass }}" if="{{ block.t === 'quote' }}">
           <div class="quote-bar"></div>
-          <div class="quote-content">
-            <text class="quote-label {{ subFontClass }}" if="{{ block.l !== '' }}">{{ block.l }}</text>
-            <text class="quote-text {{ subFontClass }}">{{ block.x }}</text>
+          <div class="quote-content {{ quoteContentClass }}">
+            <text class="quote-label {{ quoteContentClass }} {{ subFontClass }}" if="{{ block.l !== '' }}">{{ block.l }}</text>
+            <text class="quote-text {{ quoteContentClass }} {{ subFontClass }}">{{ block.x }}</text>
           </div>
         </div>
 
         <!-- Code / Formula Box -->
-        <div class="code-box" if="{{ block.t === 'code' }}">
-          <text class="code-text {{ codeFontClass }}">{{ block.x }}</text>
+        <div class="code-box {{ blockWidthClass }}" if="{{ block.t === 'code' }}">
+          <text class="code-text {{ codeTextClass }} {{ codeFontClass }}">{{ block.x }}</text>
         </div>
 
         <!-- Horizontal-Scroll Markdown Table -->
-        <div class="table-wrap" if="{{ block.t === 'table' }}">
-          <scroll class="table-scroll" scroll-x="true">
+        <div class="table-wrap {{ blockWidthClass }}" if="{{ block.t === 'table' }}">
+          <scroll class="table-scroll {{ blockWidthClass }}" scroll-x="true">
             <div class="table-inner" style="width: {{ block.tw }}px;">
               <div class="table-row table-header-row" style="width: {{ block.tw }}px;">
                 <div class="table-cell table-hcell" for="{{ (ci, cell) in block.hc }}" style="width: {{ cell.w }}px;">
@@ -90,24 +90,24 @@
               </div>
             </div>
           </scroll>
-          <text class="table-hint" if="{{ block.wide === 1 }}">← Vuốt ngang xem bảng →</text>
+          <text class="table-hint {{ blockWidthClass }}" if="{{ block.wide === 1 }}">← Vuốt ngang xem bảng →</text>
         </div>
 
         <!-- Horizontal Divider -->
-        <div class="hr-line" if="{{ block.t === 'hr' }}"></div>
+        <div class="hr-line {{ blockWidthClass }}" if="{{ block.t === 'hr' }}"></div>
       </div>
 
-      <div class="end-spacer">
+      <div class="end-spacer {{ blockWidthClass }}">
         <text class="end-mark">— Hết —</text>
       </div>
     </scroll>
 
-    <div class="bottom-bar">
-      <div class="ctrl-btn" onclick="cycleFontSize">
-        <text class="ctrl-text">Cỡ {{ fontSize }}</text>
+    <div class="bottom-bar {{ bottomBarClass }}">
+      <div class="ctrl-btn {{ ctrlBtnClass }}" onclick="cycleFontSize">
+        <text class="ctrl-text {{ ctrlTextClass }}">Cỡ {{ fontSize }}</text>
       </div>
-      <div class="ctrl-btn {{ keepOn ? 'ctrl-btn-on' : '' }}" onclick="toggleKeepOn">
-        <text class="ctrl-text {{ keepOn ? 'ctrl-text-on' : '' }}">{{ keepOn ? '☀ Sáng' : '☀ Tự tắt' }}</text>
+      <div class="ctrl-btn {{ ctrlBtnClass }} {{ keepOn ? 'ctrl-btn-on' : '' }}" onclick="toggleKeepOn">
+        <text class="ctrl-text {{ ctrlTextClass }} {{ keepOn ? 'ctrl-text-on' : '' }}">{{ keepOn ? '☀ Sáng' : '☀ Tự tắt' }}</text>
       </div>
     </div>
   </div>
@@ -117,6 +117,7 @@
 import router from '@system.router'
 import brightness from '@system.brightness'
 import { loadNoteBody, loadPrefs, savePrefs } from '../../common/noteStore'
+import { detectScreenMode } from '../../common/screenProfile'
 
 export default {
   protected: {
@@ -133,9 +134,26 @@ export default {
     h1Class: 'h1-m',
     h2Class: 'h2-m',
     codeFontClass: 'code-m',
-    keepOn: false
+    keepOn: false,
+    screenMode: 'pill',
+    rootClass: '',
+    topBarClass: '',
+    backBtnClass: '',
+    titleWrapClass: '',
+    scrollWidthClass: '',
+    blockWidthClass: '',
+    listBodyClass: '',
+    quoteContentClass: '',
+    codeTextClass: '',
+    bottomBarClass: '',
+    ctrlBtnClass: '',
+    ctrlTextClass: ''
   },
   onInit() {
+    const self = this
+    detectScreenMode(mode => {
+      self.applyScreenMode(mode)
+    })
     this.syncFontClasses()
     this.loadContent()
   },
@@ -147,7 +165,55 @@ export default {
       this.setKeepScreen(false)
     }
   },
+  applyScreenMode(mode) {
+    this.screenMode = mode || 'pill'
+    if (mode === 'circle') {
+      this.rootClass = 'root-circle'
+      this.topBarClass = 'w-circle-bar'
+      this.backBtnClass = 'back-btn-compact'
+      this.titleWrapClass = 'w-circle-titlewrap'
+      this.scrollWidthClass = 'w-circle-scroll'
+      this.blockWidthClass = 'w-circle-block'
+      this.listBodyClass = 'w-circle-listbody'
+      this.quoteContentClass = 'w-circle-quote'
+      this.codeTextClass = 'w-circle-code'
+      this.bottomBarClass = 'w-circle-bar-bottom'
+      this.ctrlBtnClass = 'ctrl-btn-circle'
+      this.ctrlTextClass = 'ctrl-text-compact'
+    } else if (mode === 'rect') {
+      this.rootClass = 'root-rect'
+      this.topBarClass = 'bar-compact'
+      this.backBtnClass = 'back-btn-compact'
+      this.bottomBarClass = 'bar-bottom-compact'
+      this.ctrlBtnClass = 'ctrl-btn-rect'
+      this.ctrlTextClass = 'ctrl-text-compact'
+    }
+    this.syncFontClasses()
+  },
   syncFontClasses() {
+    const isCircle = this.screenMode === 'circle'
+    if (isCircle) {
+      if (this.fontSize === 'S') {
+        this.fontClass = 'c-font-s'
+        this.subFontClass = 'c-sub-s'
+        this.h1Class = 'c-h1-s'
+        this.h2Class = 'c-h2-s'
+        this.codeFontClass = 'c-code-s'
+      } else if (this.fontSize === 'L') {
+        this.fontClass = 'c-font-l'
+        this.subFontClass = 'c-sub-l'
+        this.h1Class = 'c-h1-l'
+        this.h2Class = 'c-h2-l'
+        this.codeFontClass = 'c-code-l'
+      } else {
+        this.fontClass = 'c-font-m'
+        this.subFontClass = 'c-sub-m'
+        this.h1Class = 'c-h1-m'
+        this.h2Class = 'c-h2-m'
+        this.codeFontClass = 'c-code-m'
+      }
+      return
+    }
     if (this.fontSize === 'S') {
       this.fontClass = 'font-s'
       this.subFontClass = 'sub-s'
@@ -626,4 +692,107 @@ export default {
   color: #000000;
   font-weight: bold;
 }
+
+/* Responsive overrides for Circular (Watch S1 Pro / S3 / S4) & Rectangular (Redmi Watch) */
+.root-circle {
+  padding-top: 16px;
+  padding-bottom: 14px;
+  padding-left: 22px;
+  padding-right: 22px;
+}
+
+.root-rect {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.w-circle-bar {
+  width: 148px;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+
+.bar-compact {
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+}
+
+.back-btn-compact {
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  margin-right: 6px;
+}
+
+.w-circle-titlewrap {
+  width: 118px;
+}
+
+.w-circle-scroll {
+  width: 148px;
+}
+
+.w-circle-block {
+  width: 146px;
+}
+
+.w-circle-listbody {
+  width: 120px;
+}
+
+.w-circle-quote {
+  width: 128px;
+}
+
+.w-circle-code {
+  width: 132px;
+}
+
+.w-circle-bar-bottom {
+  width: 148px;
+  margin-top: 4px;
+}
+
+.bar-bottom-compact {
+  margin-top: 5px;
+}
+
+.ctrl-btn-circle {
+  width: 68px;
+  height: 22px;
+  border-radius: 11px;
+}
+
+.ctrl-btn-rect {
+  width: 82px;
+  height: 24px;
+  border-radius: 12px;
+}
+
+.ctrl-text-compact {
+  font-size: 11px;
+}
+
+/* Scaled typography for 466x466 circular screens (1px design unit = ~2.43 physical px) */
+.c-font-s { font-size: 10px; line-height: 14px; }
+.c-font-m { font-size: 12px; line-height: 16px; }
+.c-font-l { font-size: 14px; line-height: 19px; }
+
+.c-sub-s { font-size: 10px; line-height: 13px; }
+.c-sub-m { font-size: 11px; line-height: 15px; }
+.c-sub-l { font-size: 13px; line-height: 18px; }
+
+.c-h1-s { font-size: 12px; line-height: 16px; }
+.c-h1-m { font-size: 14px; line-height: 18px; }
+.c-h1-l { font-size: 16px; line-height: 21px; }
+
+.c-h2-s { font-size: 11px; line-height: 15px; }
+.c-h2-m { font-size: 13px; line-height: 17px; }
+.c-h2-l { font-size: 15px; line-height: 20px; }
+
+.c-code-s { font-size: 9px; line-height: 13px; }
+.c-code-m { font-size: 10px; line-height: 14px; }
+.c-code-l { font-size: 12px; line-height: 16px; }
 </style>

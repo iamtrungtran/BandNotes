@@ -334,6 +334,7 @@ private fun BandNotesAppRoot(
                     extractedCredentials = extractedCreds,
                     onAuthKeyChange = { key -> repo.updateProfile { it.copy(authKeyHex = key) } },
                     onRegionChange = { reg -> repo.updateProfile { it.copy(region = reg) } },
+                    onTransportModeChange = { mode -> repo.updateProfile { it.copy(transportMode = mode) } },
                     onAutoSyncChange = { enabled -> repo.updateProfile { it.copy(autoSyncEnabled = enabled) } },
                     onPickAuthKeyFile = { authKeyFileLauncher.launch(arrayOf("*/*")) },
                     onSelectExtractedCredential = { cred ->
@@ -346,7 +347,8 @@ private fun BandNotesAppRoot(
                             repo.updateProfile { it.copy(deviceAddress = address, deviceName = name) }
                             scope.launch {
                                 runCatching {
-                                    ble.connect(address, repo.profile.value.authKeyHex, repo.profile.value.region)
+                                    val p = repo.profile.value
+                                    ble.connect(address, p.authKeyHex, p.region, p.transportMode)
                                     if (repo.profile.value.autoSyncEnabled && ble.state.value.targetAppRef != null) {
                                         syncEngine.syncNow(repo.notes.value, ble)
                                     }

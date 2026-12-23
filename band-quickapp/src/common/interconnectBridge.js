@@ -11,7 +11,7 @@ import {
   saveSyncStatus
 } from './noteStore'
 
-const APP_VERSION = '1.2.1'
+const APP_VERSION = '1.3.0'
 const _root = typeof globalThis !== 'undefined' ? globalThis : {}
 const _shared = _root.__bandnotesBridgeState || (_root.__bandnotesBridgeState = {
   conn: null,
@@ -81,7 +81,7 @@ function handleMessage(rawData) {
   if (cmd === 'ping') {
     loadIndex().then(index => {
       const stats = computeStorageStats(index)
-      saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
+      saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối điện thoại' })
       sendReply({
         cmd: 'pong',
         version: APP_VERSION,
@@ -258,7 +258,7 @@ export function initInterconnect() {
       }
     })
     conn.onopen = () => {
-      saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối iPhone' })
+      saveSyncStatus({ connected: true, lastEvent: 'Đã kết nối điện thoại' })
       emitChange('status', { connected: true })
     }
     conn.onclose = () => {

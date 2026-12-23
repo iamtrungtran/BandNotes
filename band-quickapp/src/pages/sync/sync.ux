@@ -1,41 +1,41 @@
 <template>
-  <div class="root">
-    <div class="header">
-      <div class="back-btn" onclick="goBack">
+  <div class="root {{ rootClass }}">
+    <div class="header {{ headerClass }}">
+      <div class="back-btn {{ backBtnClass }}" onclick="goBack">
         <text class="back-icon">‹</text>
       </div>
-      <text class="title">Đồng bộ</text>
+      <text class="title {{ titleClass }}">Đồng bộ</text>
     </div>
 
-    <div class="status-card">
+    <div class="status-card {{ cardClass }}">
       <div class="status-row">
         <div class="dot {{ connected ? 'dot-on' : 'dot-off' }}"></div>
-        <text class="status-text">{{ connected ? 'Đã kết nối iPhone' : 'Đang chờ iPhone' }}</text>
+        <text class="status-text {{ bodyTextClass }}">{{ connected ? 'Đã kết nối' : 'Đang chờ kết nối' }}</text>
       </div>
-      <text class="event-text">{{ lastEvent }}</text>
-      <text class="progress-text" if="{{ progressText }}">{{ progressText }}</text>
+      <text class="event-text {{ smallTextClass }}">{{ lastEvent }}</text>
+      <text class="progress-text {{ smallTextClass }}" if="{{ progressText }}">{{ progressText }}</text>
     </div>
 
-    <div class="stats-card">
+    <div class="stats-card {{ cardClass }}">
       <div class="stat-row">
-        <text class="stat-label">Số văn bản</text>
-        <text class="stat-val">{{ count }}</text>
+        <text class="stat-label {{ smallTextClass }}">Số văn bản</text>
+        <text class="stat-val {{ bodyTextClass }}">{{ count }}</text>
       </div>
       <div class="stat-row">
-        <text class="stat-label">Đã ghim ★</text>
-        <text class="stat-val">{{ pinnedCount }}</text>
+        <text class="stat-label {{ smallTextClass }}">Đã ghim ★</text>
+        <text class="stat-val {{ bodyTextClass }}">{{ pinnedCount }}</text>
       </div>
       <div class="stat-row">
-        <text class="stat-label">Dung lượng</text>
-        <text class="stat-val">{{ sizeLabel }}</text>
+        <text class="stat-label {{ smallTextClass }}">Dung lượng</text>
+        <text class="stat-val {{ bodyTextClass }}">{{ sizeLabel }}</text>
       </div>
       <div class="stat-row">
-        <text class="stat-label">Chế độ</text>
-        <text class="stat-val">1 chiều</text>
+        <text class="stat-label {{ smallTextClass }}">Chế độ</text>
+        <text class="stat-val {{ bodyTextClass }}">1 chiều</text>
       </div>
     </div>
 
-    <text class="hint">Giữ màn hình này mở khi đồng bộ lần đầu từ iPhone.</text>
+    <text class="hint {{ smallTextClass }}">Giữ màn hình này mở khi đồng bộ lần đầu từ điện thoại.</text>
   </div>
 </template>
 
@@ -44,6 +44,7 @@ import router from '@system.router'
 import { loadIndex, loadSyncStatus } from '../../common/noteStore'
 import { computeStorageStats } from '../../common/storeCore'
 import { initInterconnect, subscribeSyncEvents } from '../../common/interconnectBridge'
+import { detectScreenMode } from '../../common/screenProfile'
 
 export default {
   private: {
@@ -54,10 +55,34 @@ export default {
     pinnedCount: 0,
     totalBytes: 0,
     sizeLabel: '0 B',
-    unsub: null
+    unsub: null,
+    rootClass: '',
+    headerClass: '',
+    backBtnClass: '',
+    titleClass: '',
+    cardClass: '',
+    bodyTextClass: '',
+    smallTextClass: ''
   },
   onInit() {
     const self = this
+    detectScreenMode(mode => {
+      if (mode === 'circle') {
+        self.rootClass = 'root-circle'
+        self.headerClass = 'header-compact'
+        self.backBtnClass = 'back-btn-compact'
+        self.titleClass = 'title-compact'
+        self.cardClass = 'card-compact'
+        self.bodyTextClass = 'text-body-compact'
+        self.smallTextClass = 'text-small-compact'
+      } else if (mode === 'rect') {
+        self.rootClass = 'root-rect'
+        self.headerClass = 'header-compact'
+        self.backBtnClass = 'back-btn-compact'
+        self.titleClass = 'title-compact'
+        self.cardClass = 'card-compact'
+      }
+    })
     initInterconnect()
     this.unsub = subscribeSyncEvents((evt, detail) => {
       if (evt === 'progress' && detail) {
@@ -222,5 +247,48 @@ export default {
   font-size: 13px;
   text-align: center;
   line-height: 18px;
+}
+
+.root-circle {
+  padding-top: 16px;
+  padding-bottom: 14px;
+  padding-left: 22px;
+  padding-right: 22px;
+}
+
+.root-rect {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.header-compact {
+  margin-bottom: 6px;
+}
+
+.back-btn-compact {
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+}
+
+.title-compact {
+  font-size: 15px;
+}
+
+.card-compact {
+  padding: 7px;
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
+
+.text-body-compact {
+  font-size: 11px;
+}
+
+.text-small-compact {
+  font-size: 10px;
+  line-height: 13px;
 }
 </style>

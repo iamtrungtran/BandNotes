@@ -215,3 +215,21 @@ export function normalizeReaderBlocks(doc) {
 
   return []
 }
+
+// Classifies Xiaomi Vela device viewport into:
+// - 'pill'   : Smart Band 9/10/11 (192x490, 212x520, aspect >= 1.7)
+// - 'rect'   : Redmi Watch / Band Pro (336x480, 390x450, 1.15 <= aspect < 1.7)
+// - 'circle' : Xiaomi Watch S1 Pro / S2 / S3 / S4 (466x466, 480x480, screenShape==='circle' or aspect < 1.15)
+export function classifyScreenMode(info) {
+  if (!info || typeof info !== 'object') return 'pill'
+  const shape = String(info.screenShape || '').toLowerCase()
+  if (shape === 'circle' || shape === 'round') return 'circle'
+  const w = Number(info.windowWidth || info.screenWidth || 0)
+  const h = Number(info.windowHeight || info.screenHeight || 0)
+  if (w > 0 && h > 0) {
+    const aspect = h / w
+    if (aspect < 1.15) return 'circle'
+    if (aspect < 1.7) return 'rect'
+  }
+  return 'pill'
+}

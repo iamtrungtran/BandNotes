@@ -196,13 +196,15 @@ object MiWearProtobuf {
         }
     }.toByteArray()
 
-    // CRITICAL: device_type MUST be 1 (iOS) even on Android so Xiaomi Vela keeps BLE V2 005E/005F open!
+    // CRITICAL: device_type MUST be 1 (iOS) on BLE so Xiaomi Vela keeps BLE V2 005E/005F open!
+    // Over Classic Bluetooth SPP (Watch S1 Pro / Watch S3 / Android Mi Fitness), pass deviceType = 0 (Android).
     fun buildAuthDeviceInfo(
         phoneModel: String = "iPhone",
         apiLevel: Float = 18.0f,
-        region: String = "CN"
+        region: String = "CN",
+        deviceType: Int = 1
     ): ByteArray = ProtoWriter().apply {
-        writeUInt32(1, 1)
+        writeUInt32(1, deviceType.toLong())
         writeFloat(2, apiLevel)
         writeString(3, phoneModel)
         writeUInt32(4, 224)

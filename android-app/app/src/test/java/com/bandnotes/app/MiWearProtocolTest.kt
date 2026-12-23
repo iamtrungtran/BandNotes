@@ -1,14 +1,21 @@
 package com.bandnotes.app
 
+import com.bandnotes.app.model.BandTransportMode
+import com.bandnotes.app.protocol.MiWearChannel
 import com.bandnotes.app.protocol.MiWearCrypto
 import com.bandnotes.app.protocol.MiWearFrameCodec
 import com.bandnotes.app.protocol.MiWearFrameType
 import com.bandnotes.app.protocol.MiWearInstallSupport
+import com.bandnotes.app.protocol.MiWearOpcode
 import com.bandnotes.app.protocol.MiWearPostAuthCipherMode
 import com.bandnotes.app.protocol.MiWearProtobuf
 import com.bandnotes.app.protocol.MiWearSessionKeys
+import com.bandnotes.app.protocol.MiWearSppV1Codec
 import com.bandnotes.app.protocol.ProtoReader
+import com.bandnotes.app.protocol.SppV1ProtobufWrap
 import com.bandnotes.app.service.AuthKeyFileParser
+import com.bandnotes.app.service.BandTransportPlanner
+import java.util.UUID
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -152,5 +159,74 @@ class MiWearProtocolTest {
         val rpk2 = ProtoReader.parse(pkt2.firstBytes(22)!!)!!
         val launch2 = ProtoReader.parse(rpk2.first { it.number == 6 }.bytes!!)!!
         assertNull(launch2.firstOrNull { it.number == 2 })
+    }
+
+    @Test
+    fun testSppV1CodecMatchesWatchS1ProWireVectorsAndReassembly() {
+        val verReq = MiWearSppV1Codec.encodeVersionRequest()
+        assertEquals("badcfe00c00300000000ef", MiWearCrypto.hexString(verReq))
+
+        val watchResp = MiWearCrypto.bytesFromHex("badcfe0000060001000000020eef")!!
+        val stream = byteArrayOf(0x00, 0xBA.toByte(), 0x11) + watchResp
+        val codec = MiWearSppV1Codec()
+        val parsed = stream.toList().chunked(3).flatMap { chunk ->
+            codec.appendReceivedBytes(chunk.toByteArray())
+        }
+        assertEquals(1, parsed.size)
+        assertEquals(0, parsed[0].flag)
+        assertEquals(0, parsed[0].opCode)
+        assertEquals(6, parsed[0].payload.size)
+        assertEquals(1, parsed[0].negotiatedProtocolVersion)
+
+        val samplePb = MiWearProtobuf.buildGetDeviceInfo()
+        for (wrap in SppV1ProtobufWrap.entries) {
+            val encoded = MiWearSppV1Codec.encodeData(MiWearChannel.PROTOBUF, MiWearOpcode.PLAIN, samplePb, wrap)
+            val decoded = MiWearSppV1Codec().appendReceivedBytes(encoded)
+            assertEquals("Failed wrap ${wrap.label}", 1, decoded.size)
+        }
+    }
+
+    @Test
+    fun testTransportPlannerAndSppUuidFiltering() {
+        val watchOrder = BandTransportPlanner.planOrder(
+            mode = BandTransportMode.AUTO,
+            deviceName = "Xiaomi Watch S1 Pro BEF4",
+            deviceType = 3, // DEVICE_TYPE_DUAL
+            isBonded = true,
+            seenViaBleScan = false
+        )
+        assertEquals(
+            listOf(BandTransportPlanner.LinkAttempt.CLASSIC_SPP, BandTransportPlanner.LinkAttempt.BLE),
+            watchOrder
+        )
+        assertTrue(BandTransportPlanner.isLikelyLegacySppV1Watch("Xiaomi Watch S1 Pro BEF4"))
+
+        val bandOrder = BandTransportPlanner.planOrder(
+            mode = BandTransportMode.AUTO,
+            deviceName = "Xiaomi Smart Band 10",
+            deviceType = 2, // DEVICE_TYPE_LE
+            isBonded = true,
+            seenViaBleScan = true
+        )
+        assertEquals(
+            listOf(BandTransportPlanner.LinkAttempt.BLE, BandTransportPlanner.LinkAttempt.CLASSIC_SPP),
+            bandOrder
+        )
+
+        val hfpUuid = UUID.fromString("0000111e-0000-1000-8000-00805f9b34fb")
+        val vendorUuid = UUID.fromString("12345678-1234-5678-1234-56789abcdef0")
+        val candidates = BandTransportPlanner.candidateSppUuids(listOf(hfpUuid, vendorUuid))
+        assertEquals(BandTransportPlanner.STANDARD_SPP_UUID, candidates.first())
+        assertTrue(vendorUuid in candidates)
+        assertTrue(hfpUuid !in candidates)
+
+        val androidDevInfo = MiWearProtobuf.buildAuthDeviceInfo(
+            phoneModel = "Android",
+            apiLevel = 34.0f,
+            region = "GL",
+            deviceType = 0
+        )
+        val fields = ProtoReader.parse(androidDevInfo)!!
+        assertEquals(0L, fields.first { it.number == 1 }.varint)
     }
 }

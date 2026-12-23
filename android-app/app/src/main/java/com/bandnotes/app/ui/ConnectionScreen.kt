@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bandnotes.app.model.BandProfile
+import com.bandnotes.app.model.BandTransportMode
 import com.bandnotes.app.model.ExtractedBandCredential
 import com.bandnotes.app.service.BleUiState
 import com.bandnotes.app.service.SyncUiState
@@ -68,6 +69,7 @@ fun ConnectionScreen(
     extractedCredentials: List<ExtractedBandCredential>,
     onAuthKeyChange: (String) -> Unit,
     onRegionChange: (String) -> Unit,
+    onTransportModeChange: (BandTransportMode) -> Unit,
     onAutoSyncChange: (Boolean) -> Unit,
     onPickAuthKeyFile: () -> Unit,
     onSelectExtractedCredential: (ExtractedBandCredential) -> Unit,
@@ -119,6 +121,10 @@ fun ConnectionScreen(
                     if (bleState.connectionState.isReady) {
                         OutlinedButton(onClick = onDisconnect) { Text("Ngắt") }
                     }
+                }
+
+                bleState.activeTransport?.let { tr ->
+                    InfoRow("Kênh kết nối", tr.label)
                 }
 
                 bleState.deviceInfo?.let { info ->
@@ -230,8 +236,26 @@ fun ConnectionScreen(
                 )
             }
 
-            // 3. BLE Devices Card
-            SectionCard(title = "Thiết bị BLE (Service FE95)") {
+            // 3. Bluetooth Devices Card (BLE FE95 + Classic SPP)
+            SectionCard(title = "Thiết bị Bluetooth (BLE FE95 & Classic SPP)") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BandTransportMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = profile.transportMode == mode,
+                            onClick = { onTransportModeChange(mode) },
+                            label = { Text(mode.label, fontSize = 12.sp) }
+                        )
+                    }
+                }
+                Text(
+                    text = profile.transportMode.subtitle,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Button(
                     onClick = onStartDiscovery,
                     modifier = Modifier.fillMaxWidth()
@@ -251,6 +275,11 @@ fun ConnectionScreen(
                 }
 
                 bleState.discoveredDevices.forEach { dev ->
+                    val badge = when {
+                        dev.seenViaBleScan && dev.isBondedOrConnected -> "Đã ghép • BLE FE95"
+                        dev.seenViaBleScan -> "BLE FE95 • RSSI ${dev.rssi} dBm"
+                        else -> "Đã ghép đôi (Classic / Dual)"
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -260,7 +289,7 @@ fun ConnectionScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(dev.name, fontWeight = FontWeight.SemiBold)
                             Text(
-                                text = "${dev.address} • ${if (dev.isBondedOrConnected) "Đã ghép đôi" else "RSSI ${dev.rssi} dBm"}",
+                                text = "${dev.address} • $badge",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -321,7 +350,7 @@ fun ConnectionScreen(
                 }
 
                 Text(
-                    text = "Hỗ trợ màn hình Band 9 (192×490) và Band 10/11 (212×520). Trên Band 9 Quốc tế, nếu không thấy icon ở màn hình chính, hãy bấm 'Mở BandNotes trên đồng hồ' ở trên hoặc kiểm tra Mi Fitness → Hệ thống → Sắp xếp ứng dụng.",
+                    text = "Tương thích màn hình Band 9/10/11 (viên thuốc), Redmi Watch (chữ nhật) và Xiaomi Watch S1 Pro/S3/S4 (mặt tròn). Nếu chưa thấy icon trên cổ tay, hãy bấm 'Mở BandNotes trên đồng hồ' ở trên.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

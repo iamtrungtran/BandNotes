@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothSocket
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
@@ -19,7 +20,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
+import com.bandnotes.app.model.ActiveTransportKind
 import com.bandnotes.app.model.BandConnectionState
+import com.bandnotes.app.model.BandTransportMode
 import com.bandnotes.app.model.DiscoveredBandDevice
 import com.bandnotes.app.protocol.MiWearAuthVariant
 import com.bandnotes.app.protocol.MiWearChannel
@@ -33,10 +36,13 @@ import com.bandnotes.app.protocol.MiWearOpcode
 import com.bandnotes.app.protocol.MiWearParsedPacket
 import com.bandnotes.app.protocol.MiWearPostAuthCipherMode
 import com.bandnotes.app.protocol.MiWearProtobuf
+import com.bandnotes.app.protocol.MiWearSessionKeys
+import com.bandnotes.app.protocol.MiWearSppV1Codec
+import com.bandnotes.app.protocol.MiWearSppV1Frame
 import com.bandnotes.app.protocol.ProtoReader
 import com.bandnotes.app.protocol.RpkAppInfo
 import com.bandnotes.app.protocol.RpkRef
-import com.bandnotes.app.protocol.MiWearSessionKeys
+import com.bandnotes.app.protocol.SppV1ProtobufWrap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,22 +53,89 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
+object BandTransportPlanner {
+    val STANDARD_SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb")
+    val MIWEAR_CUSTOM_SPP_UUID: UUID = UUID.fromString("df21fe2c-2515-4fdb-8886-f12c4d67927c")
+
+    private val NON_DATA_CLASSIC_SHORT_PREFIXES = setOf(
+        "00001108", "0000110A", "0000110B", "0000110C", "0000110D", "0000110E", "0000110F",
+        "00001112", "00001115", "00001116", "0000111E", "0000111F", "00001124", "0000112D",
+        "0000112E", "0000112F", "00001130", "00001131", "00001132", "00001133", "00001200",
+        "00001800", "00001801", "0000180A", "0000180F"
+    )
+
+    enum class LinkAttempt { BLE, CLASSIC_SPP }
+
+    fun isLikelyDualModeWatch(deviceName: String): Boolean {
+        val lower = deviceName.lowercase(Locale.ROOT)
+        return lower.contains("watch") || lower.contains("s1") || lower.contains("s2") ||
+            lower.contains("s3") || lower.contains("s4") || lower.contains("color")
+    }
+
+    fun isLikelyLegacySppV1Watch(deviceName: String): Boolean {
+        val lower = deviceName.lowercase(Locale.ROOT)
+        return lower.contains("watch s1") || lower.contains("watch s2") ||
+            lower.contains("s1 pro") || lower.contains("s1 active") || lower.contains("watch color")
+    }
+
+    fun planOrder(
+        mode: BandTransportMode,
+        deviceName: String,
+        deviceType: Int,
+        isBonded: Boolean,
+        seenViaBleScan: Boolean
+    ): List<LinkAttempt> = when (mode) {
+        BandTransportMode.BLE -> listOf(LinkAttempt.BLE)
+        BandTransportMode.CLASSIC_SPP -> listOf(LinkAttempt.CLASSIC_SPP)
+        BandTransportMode.AUTO -> {
+            when {
+                deviceType == BluetoothDevice.DEVICE_TYPE_CLASSIC ->
+                    listOf(LinkAttempt.CLASSIC_SPP, LinkAttempt.BLE)
+                !seenViaBleScan && isBonded && isLikelyDualModeWatch(deviceName) ->
+                    listOf(LinkAttempt.CLASSIC_SPP, LinkAttempt.BLE)
+                isBonded ->
+                    listOf(LinkAttempt.BLE, LinkAttempt.CLASSIC_SPP)
+                else ->
+                    listOf(LinkAttempt.BLE)
+            }
+        }
+    }
+
+    fun candidateSppUuids(advertisedSdpUuids: List<UUID>): List<UUID> {
+        val out = LinkedHashSet<UUID>()
+        out.add(STANDARD_SPP_UUID)
+        for (u in advertisedSdpUuids) {
+            val upper = u.toString().uppercase(Locale.ROOT)
+            val prefix8 = upper.take(8)
+            val isBluetoothSigBase = upper.endsWith("-0000-1000-8000-00805F9B34FB")
+            if (isBluetoothSigBase && prefix8 in NON_DATA_CLASSIC_SHORT_PREFIXES) continue
+            out.add(u)
+        }
+        out.add(MIWEAR_CUSTOM_SPP_UUID)
+        return out.toList()
+    }
+}
+
 data class BleUiState(
     val connectionState: BandConnectionState = BandConnectionState.Disconnected,
     val discoveredDevices: List<DiscoveredBandDevice> = emptyList(),
     val connectedDeviceName: String = "",
+    val activeTransport: ActiveTransportKind? = null,
     val deviceInfo: MiWearDeviceInfo? = null,
     val activeCipherMode: MiWearPostAuthCipherMode? = null,
     val rxCipherMode: MiWearPostAuthCipherMode? = null,
@@ -99,9 +172,16 @@ class MiBandBLEManager(private val context: Context) {
 
     private val txCodec = MiWearFrameCodec()
     private val rxCodecs = HashMap<String, MiWearFrameCodec>()
-    private val gattWriteMutex = Mutex()
+    private val sppV2Codec = MiWearFrameCodec()
+    private val sppV1Codec = MiWearSppV1Codec()
+    private val writeMutex = Mutex()
 
-    private var activeGatt: BluetoothGatt? = null
+    @Volatile private var activeGatt: BluetoothGatt? = null
+    @Volatile private var activeSppSocket: BluetoothSocket? = null
+    @Volatile private var activeTransport: ActiveTransportKind? = null
+    @Volatile private var activeSppV1Wrap: SppV1ProtobufWrap = SppV1ProtobufWrap.CHANNEL_OP1
+    private var sppReadJob: Job? = null
+
     private var writeCharacteristic: BluetoothGattCharacteristic? = null
     private var notifyCharacteristics: List<BluetoothGattCharacteristic> = emptyList()
     private var negotiatedPayloadMtu: Int = 20
@@ -113,6 +193,7 @@ class MiBandBLEManager(private val context: Context) {
     @Volatile private var isProbing: Boolean = false
     @Volatile private var sessionHijackDetected: Boolean = false
     @Volatile private var sessionConfigReceived: Boolean = false
+    @Volatile private var sppV1VersionResponse: MiWearSppV1Frame? = null
     @Volatile private var interconnectOpen: Boolean = false
     @Volatile private var targetAppRef: RpkRef? = null
     @Volatile private var ccmTxCounter: Long = 0L
@@ -155,7 +236,7 @@ class MiBandBLEManager(private val context: Context) {
     fun log(message: String) {
         val line = "[${timeFormat.format(Date())}] $message"
         _state.update { st ->
-            st.copy(logs = (listOf(line) + st.logs).take(200))
+            st.copy(logs = (listOf(line) + st.logs).take(250))
         }
     }
 
@@ -163,12 +244,12 @@ class MiBandBLEManager(private val context: Context) {
         interconnectOpen = false
     }
 
-    // MARK: - BLE Discovery (Connected + Bonded + FE95 Scan)
+    // MARK: - BLE & Bonded Classic Discovery
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val dev = result.device ?: return
             val name = result.scanRecord?.deviceName ?: dev.name ?: "Xiaomi Band"
-            upsertDiscovered(dev.address, name, result.rssi, isBondedOrConnected = false)
+            upsertDiscovered(dev.address, name, result.rssi, isBondedOrConnected = false, seenViaBleScan = true)
         }
     }
 
@@ -192,17 +273,17 @@ class MiBandBLEManager(private val context: Context) {
 
         val connected = runCatching { bluetoothManager.getConnectedDevices(BluetoothProfile.GATT) }.getOrDefault(emptyList())
         for (dev in connected) {
-            upsertDiscovered(dev.address, dev.name ?: "Xiaomi Band", -45, isBondedOrConnected = true)
+            upsertDiscovered(dev.address, dev.name ?: "Xiaomi Band", -45, isBondedOrConnected = true, seenViaBleScan = true)
         }
 
         val bonded = runCatching { adapter.bondedDevices }.getOrDefault(emptySet())
         for (dev in bonded) {
             val name = dev.name ?: continue
-            val lower = name.lowercase()
+            val lower = name.lowercase(Locale.ROOT)
             if (lower.contains("xiaomi") || lower.contains("mi ") || lower.contains("band") ||
                 lower.contains("watch") || lower.contains("redmi") || lower.contains("vela")
             ) {
-                upsertDiscovered(dev.address, name, -50, isBondedOrConnected = true)
+                upsertDiscovered(dev.address, name, -50, isBondedOrConnected = true, seenViaBleScan = false)
             }
         }
 
@@ -233,14 +314,23 @@ class MiBandBLEManager(private val context: Context) {
         }
     }
 
-    private fun upsertDiscovered(address: String, name: String, rssi: Int, isBondedOrConnected: Boolean) {
+    private fun upsertDiscovered(
+        address: String,
+        name: String,
+        rssi: Int,
+        isBondedOrConnected: Boolean,
+        seenViaBleScan: Boolean
+    ) {
         _state.update { st ->
             val list = st.discoveredDevices.toMutableList()
             val existingIdx = list.indexOfFirst { it.address.equals(address, ignoreCase = true) }
-            val item = DiscoveredBandDevice(address, name, rssi, isBondedOrConnected)
+            val item = DiscoveredBandDevice(address, name, rssi, isBondedOrConnected, seenViaBleScan)
             if (existingIdx >= 0) {
                 val prev = list[existingIdx]
-                list[existingIdx] = item.copy(isBondedOrConnected = prev.isBondedOrConnected || isBondedOrConnected)
+                list[existingIdx] = item.copy(
+                    isBondedOrConnected = prev.isBondedOrConnected || isBondedOrConnected,
+                    seenViaBleScan = prev.seenViaBleScan || seenViaBleScan
+                )
             } else {
                 list.add(item)
             }
@@ -248,8 +338,13 @@ class MiBandBLEManager(private val context: Context) {
         }
     }
 
-    // MARK: - Connect & Full Handshake
-    suspend fun connect(address: String, authKeyInput: String, region: String = "CN") {
+    // MARK: - Dual-Transport Connect (BLE + autoConnect fallback + Classic SPP V1/V2)
+    suspend fun connect(
+        address: String,
+        authKeyInput: String,
+        region: String = "CN",
+        transportMode: BandTransportMode = BandTransportMode.AUTO
+    ) {
         val authKey = MiWearCrypto.parseAuthKeyData(authKeyInput)
             ?: throw IllegalArgumentException("AuthKey phải dài đúng 32 ký tự hex (hoặc Base64 16 byte).")
         if (!hasBlePermissions()) throw IllegalStateException("Chưa cấp quyền Bluetooth.")
@@ -257,59 +352,346 @@ class MiBandBLEManager(private val context: Context) {
         if (!adapter.isEnabled) throw IllegalStateException("Bluetooth chưa bật.")
 
         stopDiscovery()
-        closeGattInternal()
+        closeTransportInternal()
         resetSessionState()
 
         val device: BluetoothDevice = adapter.getRemoteDevice(address)
         val devName = device.name ?: "Xiaomi Band"
+        val discovered = _state.value.discoveredDevices.firstOrNull { it.address.equals(address, ignoreCase = true) }
+        val isBonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+        val deviceType = runCatching { device.type }.getOrDefault(BluetoothDevice.DEVICE_TYPE_UNKNOWN)
+        val seenViaBle = discovered?.seenViaBleScan ?: false
+
+        val plan = BandTransportPlanner.planOrder(
+            mode = transportMode,
+            deviceName = devName,
+            deviceType = deviceType,
+            isBonded = isBonded,
+            seenViaBleScan = seenViaBle
+        )
+
         _state.update {
             it.copy(
                 connectedDeviceName = devName,
                 connectionState = BandConnectionState.Connecting
             )
         }
-        log("Kết nối tới $devName ($address, key ${MiWearCrypto.hexString(authKey, 4)}...)...")
+        val typeLabel = when (deviceType) {
+            BluetoothDevice.DEVICE_TYPE_CLASSIC -> "Classic"
+            BluetoothDevice.DEVICE_TYPE_LE -> "BLE"
+            BluetoothDevice.DEVICE_TYPE_DUAL -> "Dual"
+            else -> "Unknown"
+        }
+        log("Kết nối tới $devName ($address, type=$typeLabel, bonded=$isBonded, mode=${transportMode.label}, thứ tự=${plan.joinToString("→")})...")
+
+        var lastError: Exception? = null
+        for ((idx, attempt) in plan.withIndex()) {
+            try {
+                when (attempt) {
+                    BandTransportPlanner.LinkAttempt.BLE -> connectViaBle(device, devName)
+                    BandTransportPlanner.LinkAttempt.CLASSIC_SPP -> connectViaClassicSpp(adapter, device, devName)
+                }
+
+                _state.update { it.copy(connectionState = BandConnectionState.Authenticating) }
+                val isClassicSpp = activeTransport == ActiveTransportKind.CLASSIC_SPP_V1 ||
+                    activeTransport == ActiveTransportKind.CLASSIC_SPP_V2
+                performMiWearAuth(authKey, region, isClassicSpp = isClassicSpp)
+
+                _state.update { it.copy(connectionState = BandConnectionState.Ready) }
+                log("Xác thực miwear-auth THÀNH CÔNG qua ${activeTransport?.label ?: "Bluetooth"}! Đang dò kênh mã hóa & firmware...")
+
+                delay(150L)
+                probeBandCapabilities()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                val errText = e.message ?: "Lỗi không xác định"
+                log("Kênh ${attempt.name} thất bại: $errText")
+                closeTransportInternal()
+                resetSessionState()
+                if (idx < plan.lastIndex) {
+                    log("Đang tự động chuyển sang kênh dự phòng ${plan[idx + 1].name}...")
+                    _state.update { it.copy(connectionState = BandConnectionState.Connecting) }
+                    delay(350L)
+                }
+            }
+        }
+
+        val hint = if (BandTransportPlanner.isLikelyDualModeWatch(devName)) {
+            " (Mẹo Watch S1/S2/S3/S4: đóng hẳn Mi Fitness trong đa nhiệm, đảm bảo đồng hồ đã ghép đôi Bluetooth với máy này, rồi thử lại ở chế độ Tự động hoặc SPP)"
+        } else {
+            " (Mẹo Band: đóng hẳn Mi Fitness, đánh thức màn hình Band rồi thử lại)"
+        }
+        val finalMsg = (lastError?.message ?: "Kết nối thất bại") + hint
+        _state.update { it.copy(connectionState = BandConnectionState.Failed(finalMsg)) }
+        log("Kết nối thất bại hoàn toàn: $finalMsg")
+        throw IllegalStateException(finalMsg, lastError)
+    }
+
+    // MARK: - BLE GATT Connect with autoConnect=true Fallback (Fixes status=147 / timeout)
+    private suspend fun connectViaBle(device: BluetoothDevice, devName: String) {
+        var gatt: BluetoothGatt? = null
+        var usedAutoConnect = false
 
         try {
-            val connDef = CompletableDeferred<Unit>().also { connectDeferred = it }
-            val gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-            activeGatt = gatt
-            withTimeout(12_000L) { connDef.await() }
+            log("BLE [1/2]: Kết nối trực tiếp GATT (autoConnect=false, 7s)...")
+            val connDef1 = CompletableDeferred<Unit>().also { connectDeferred = it }
+            val g1 = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            activeGatt = g1
+            withTimeout(7_000L) { connDef1.await() }
+            gatt = g1
+        } catch (firstErr: Exception) {
+            log("BLE trực tiếp chưa phản hồi (${firstErr.message ?: "timeout"}) → thử dự phòng autoConnect=true (10s)...")
+            closeGattInternal()
+            delay(300L)
 
-            // Request large MTU (517) for fast single-packet frames
-            val mtuDef = CompletableDeferred<Int>().also { mtuDeferred = it }
-            if (gatt.requestMtu(517)) {
-                val newMtu = withTimeoutOrNull(2500L) { mtuDef.await() } ?: 23
-                negotiatedPayloadMtu = maxOf(20, newMtu - 3)
-            } else {
-                negotiatedPayloadMtu = 20
+            val connDef2 = CompletableDeferred<Unit>().also { connectDeferred = it }
+            val g2 = device.connectGatt(context, true, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            activeGatt = g2
+            try {
+                withTimeout(10_000L) { connDef2.await() }
+                gatt = g2
+                usedAutoConnect = true
+            } catch (secondErr: Exception) {
+                closeGattInternal()
+                throw IllegalStateException("BLE GATT timeout / status=147 (cả trực tiếp lẫn autoConnect đều không phản hồi): ${secondErr.message}")
             }
-            log("BLE MTU sẵn sàng: payload=${negotiatedPayloadMtu}B")
-
-            val srvDef = CompletableDeferred<Unit>().also { servicesDeferred = it }
-            if (!gatt.discoverServices()) {
-                throw IllegalStateException("Không thể khám phá dịch vụ GATT.")
-            }
-            withTimeout(8_000L) { srvDef.await() }
-            setupFE95Characteristics(gatt)
-
-            _state.update { it.copy(connectionState = BandConnectionState.Handshaking) }
-            openL1Session()
-
-            _state.update { it.copy(connectionState = BandConnectionState.Authenticating) }
-            performMiWearAuth(authKey, region)
-
-            _state.update { it.copy(connectionState = BandConnectionState.Ready) }
-            log("Xác thực miwear-auth THÀNH CÔNG! Đang dò kênh mã hóa & firmware...")
-
-            delay(150L)
-            probeBandCapabilities()
-        } catch (e: Exception) {
-            val msg = e.message ?: "Kết nối thất bại"
-            _state.update { it.copy(connectionState = BandConnectionState.Failed(msg)) }
-            log("Kết nối thất bại: $msg")
-            throw e
         }
+
+        val active = gatt ?: throw IllegalStateException("Không tạo được đối tượng BluetoothGatt.")
+        val transportKind = if (usedAutoConnect) ActiveTransportKind.BLE_GATT_AUTOCONNECT else ActiveTransportKind.BLE_GATT
+        activeTransport = transportKind
+        _state.update { it.copy(activeTransport = transportKind) }
+        log("GATT đã mở với $devName (${transportKind.label}).")
+
+        val mtuDef = CompletableDeferred<Int>().also { mtuDeferred = it }
+        if (active.requestMtu(517)) {
+            val newMtu = withTimeoutOrNull(2500L) { mtuDef.await() } ?: 23
+            negotiatedPayloadMtu = maxOf(20, newMtu - 3)
+        } else {
+            negotiatedPayloadMtu = 20
+        }
+        log("BLE MTU sẵn sàng: payload=${negotiatedPayloadMtu}B")
+
+        val srvDef = CompletableDeferred<Unit>().also { servicesDeferred = it }
+        if (!active.discoverServices()) {
+            throw IllegalStateException("Không thể khám phá dịch vụ GATT.")
+        }
+        withTimeout(8_000L) { srvDef.await() }
+        setupFE95Characteristics(active)
+
+        _state.update { it.copy(connectionState = BandConnectionState.Handshaking) }
+        openL1Session()
+    }
+
+    // MARK: - Classic Bluetooth RFCOMM / SPP Connect (Watch S1 Pro / S2 / S3 / S4)
+    private suspend fun connectViaClassicSpp(
+        adapter: BluetoothAdapter,
+        device: BluetoothDevice,
+        devName: String
+    ) {
+        val sdpUuids = runCatching { device.uuids?.map { it.uuid } ?: emptyList() }.getOrDefault(emptyList())
+        if (sdpUuids.isNotEmpty()) {
+            log("SDP UUID đã lưu trên $devName: ${sdpUuids.joinToString(", ") { it.toString().take(8) }}")
+        }
+        val candidates = BandTransportPlanner.candidateSppUuids(sdpUuids)
+        runCatching { adapter.cancelDiscovery() }
+
+        var connectedSocket: BluetoothSocket? = null
+        var lastSppErr: String? = null
+
+        outer@ for (uuid in candidates) {
+            for (secure in listOf(true, false)) {
+                val modeLabel = if (secure) "secure" else "insecure"
+                log("SPP RFCOMM: thử UUID=${uuid.toString().take(8)} ($modeLabel)...")
+                var attemptSocket: BluetoothSocket? = null
+                try {
+                    val sock = if (secure) {
+                        device.createRfcommSocketToServiceRecord(uuid)
+                    } else {
+                        device.createInsecureRfcommSocketToServiceRecord(uuid)
+                    }
+                    attemptSocket = sock
+                    withTimeout(6_000L) {
+                        withContext(Dispatchers.IO) {
+                            sock.connect()
+                        }
+                    }
+                    connectedSocket = sock
+                    log("SPP RFCOMM đã kết nối thành công qua UUID=${uuid.toString().take(8)} ($modeLabel)!")
+                    break@outer
+                } catch (e: Exception) {
+                    lastSppErr = e.message ?: e.javaClass.simpleName
+                    runCatching { attemptSocket?.close() }
+                }
+            }
+        }
+
+        val socket = connectedSocket
+            ?: throw IllegalStateException("Không mở được kênh Classic SPP RFCOMM ($lastSppErr). Hãy đóng hẳn Mi Fitness và đảm bảo đồng hồ đã ghép đôi Bluetooth.")
+
+        activeSppSocket = socket
+        startSppReader(socket)
+
+        _state.update { it.copy(connectionState = BandConnectionState.Handshaking) }
+        negotiateSppFraming(devName)
+    }
+
+    private fun startSppReader(socket: BluetoothSocket) {
+        sppReadJob?.cancel()
+        sppReadJob = scope.launch(Dispatchers.IO) {
+            val buf = ByteArray(4096)
+            try {
+                val input = socket.inputStream
+                while (isActive && activeSppSocket == socket) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    val chunk = buf.copyOf(n)
+                    log("RX [SPP] (${chunk.size}B): ${MiWearCrypto.hexString(chunk, 24)}")
+                    onIncomingSppBytes(chunk)
+                }
+            } catch (e: IOException) {
+                if (activeSppSocket == socket) {
+                    log("Kênh Classic SPP đã đóng: ${e.message ?: "EOF"}")
+                }
+            } finally {
+                if (activeSppSocket == socket) {
+                    closeSppInternal()
+                    resetSessionState()
+                    _state.update { it.copy(connectionState = BandConnectionState.Disconnected) }
+                    log("Thiết bị đã ngắt kết nối Classic SPP.")
+                }
+            }
+        }
+    }
+
+    private fun onIncomingSppBytes(data: ByteArray) {
+        val v2Frames = sppV2Codec.appendReceivedBytes(data)
+        for (frame in v2Frames) {
+            handleFrame(frame)
+        }
+        val v1Frames = sppV1Codec.appendReceivedBytes(data)
+        for (frame in v1Frames) {
+            handleSppV1Frame(frame)
+        }
+    }
+
+    private suspend fun negotiateSppFraming(devName: String) {
+        // Wait briefly in case watch initiates SessionConfig (A5A5) or BADCFE proactively
+        val waitStart = System.currentTimeMillis()
+        while (System.currentTimeMillis() - waitStart < 400L) {
+            if (sessionConfigReceived) {
+                activeTransport = ActiveTransportKind.CLASSIC_SPP_V2
+                _state.update { it.copy(activeTransport = ActiveTransportKind.CLASSIC_SPP_V2) }
+                log("Watch chủ động gửi SessionConfig (A5A5) qua SPP — dùng SPP V2.")
+                delay(150L)
+                return
+            }
+            if (sppV1VersionResponse != null) break
+            delay(40L)
+        }
+
+        val tryV1First = BandTransportPlanner.isLikelyLegacySppV1Watch(devName)
+        if (tryV1First) {
+            if (probeSppV1Handshake()) return
+            activeTransport = ActiveTransportKind.CLASSIC_SPP_V2
+            _state.update { it.copy(activeTransport = ActiveTransportKind.CLASSIC_SPP_V2) }
+            openL1Session()
+        } else {
+            // Safe order for Vela V2 watches / Band 9 / 10: try A5A5 first so we never drop Band 9 sockets with BA DC FE
+            activeTransport = ActiveTransportKind.CLASSIC_SPP_V2
+            _state.update { it.copy(activeTransport = ActiveTransportKind.CLASSIC_SPP_V2) }
+            val v2Ok = runCatching {
+                openL1Session(attempts = 2, waitMs = 1500L)
+                true
+            }.getOrDefault(false)
+            if (v2Ok) return
+
+            if (activeSppSocket?.isConnected == true) {
+                log("SPP V2 (A5A5) chưa phản hồi — thử giao thức SPP V1 (BA DC FE)...")
+                if (probeSppV1Handshake()) return
+            }
+            throw IllegalStateException("Watch không phản hồi cả SPP V2 (A5A5) lẫn SPP V1 (BA DC FE). Hãy đóng hẳn Mi Fitness rồi thử lại.")
+        }
+    }
+
+    private suspend fun probeSppV1Handshake(): Boolean {
+        val verReq = MiWearSppV1Codec.encodeVersionRequest()
+        for (attempt in 1..2) {
+            log("TX SPP V1 VersionReq lần $attempt/2: ${MiWearCrypto.hexString(verReq)}")
+            writeRawFrame(verReq, "SPP-V1-VersionReq($attempt)")
+            val deadline = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < deadline) {
+                if (sessionConfigReceived) {
+                    activeTransport = ActiveTransportKind.CLASSIC_SPP_V2
+                    _state.update { it.copy(activeTransport = ActiveTransportKind.CLASSIC_SPP_V2) }
+                    log("Watch phản hồi SessionConfig A5A5 — chuyển sang SPP V2.")
+                    return true
+                }
+                val resp = sppV1VersionResponse
+                if (resp != null) {
+                    val protoVer = resp.negotiatedProtocolVersion ?: 1
+                    log("RX SPP V1 VersionResp: flag=${resp.flag}, op=0x${resp.opCode.toString(16)}, protoVer=$protoVer, payload=${MiWearCrypto.hexString(resp.payload)}")
+                    if (protoVer >= 2) {
+                        activeTransport = ActiveTransportKind.CLASSIC_SPP_V2
+                        _state.update { it.copy(activeTransport = ActiveTransportKind.CLASSIC_SPP_V2) }
+                        log("Watch báo protoVer=$protoVer — nâng cấp lên SPP V2 (A5A5)...")
+                        openL1Session()
+                        return true
+                    } else {
+                        activeTransport = ActiveTransportKind.CLASSIC_SPP_V1
+                        _state.update { it.copy(activeTransport = ActiveTransportKind.CLASSIC_SPP_V1) }
+                        log("Khóa giao thức Classic SPP V1 (BA DC FE)!")
+                        return true
+                    }
+                }
+                delay(50L)
+            }
+        }
+        return false
+    }
+
+    private fun handleSppV1Frame(frame: MiWearSppV1Frame) {
+        log("RX SPP-V1 frame: flag=0x${frame.flag.toString(16)}, op=0x${frame.opCode.toString(16)}, len=${frame.payload.size}")
+        if (frame.flag == 0 && frame.opCode == 0 && frame.payload.size in 4..16 && sppV1VersionResponse == null) {
+            // Check if this is Version Response (starts with protocol version 0x01 or 0x02) rather than a Protobuf WearPacket
+            val maybePb = MiWearProtobuf.parsePacket(frame.payload)
+            if (maybePb == null || maybePb.type !in 1..40) {
+                sppV1VersionResponse = frame
+                return
+            }
+        }
+
+        val raw = frame.payload
+        if (raw.isEmpty()) return
+
+        // Try direct or L2-prefixed plain/encrypted protobuf decoding
+        val candidates = buildList {
+            add(Pair(if (frame.flag != 0) MiWearOpcode.ENCRYPTED else MiWearOpcode.PLAIN, raw))
+            if (raw.size > 2) {
+                val l2Ch = MiWearChannel.fromRaw(raw[0].toInt() and 0xFF)
+                val l2Op = MiWearOpcode.fromRaw(raw[1].toInt() and 0xFF)
+                if (l2Ch == MiWearChannel.PROTOBUF && l2Op != null) {
+                    add(Pair(l2Op, raw.copyOfRange(2, raw.size)))
+                }
+            }
+            if (frame.flag == 0) {
+                add(Pair(MiWearOpcode.ENCRYPTED, raw))
+            } else {
+                add(Pair(MiWearOpcode.PLAIN, raw))
+            }
+        }
+
+        for ((op, payload) in candidates) {
+            val parsed = decodeInboundProtobuf(op, payload, frameSequence = 0)
+            if (parsed != null && isStrictValidWearPacket(parsed)) {
+                consecutiveDecryptFailures = 0
+                handleParsedPacket(parsed)
+                return
+            }
+        }
+        log("Cảnh báo SPP-V1: chưa giải mã được payload (${raw.size}B): ${MiWearCrypto.hexString(raw, 20)}")
     }
 
     fun disconnect() {
@@ -317,23 +699,38 @@ class MiBandBLEManager(private val context: Context) {
         if (ref != null && interconnectOpen && _state.value.connectionState.isReady) {
             scope.launch {
                 runCatching { sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref, 2), "Disconnect") }
-                closeGattInternal()
+                closeTransportInternal()
                 resetSessionState()
                 _state.update { it.copy(connectionState = BandConnectionState.Disconnected) }
                 log("Đã ngắt kết nối thiết bị.")
             }
         } else {
-            closeGattInternal()
+            closeTransportInternal()
             resetSessionState()
             _state.update { it.copy(connectionState = BandConnectionState.Disconnected) }
             log("Đã ngắt kết nối thiết bị.")
         }
     }
 
+    private fun closeTransportInternal() {
+        closeGattInternal()
+        closeSppInternal()
+        activeTransport = null
+    }
+
     private fun closeGattInternal() {
-        runCatching { activeGatt?.disconnect() }
-        runCatching { activeGatt?.close() }
+        val g = activeGatt
         activeGatt = null
+        runCatching { g?.disconnect() }
+        runCatching { g?.close() }
+    }
+
+    private fun closeSppInternal() {
+        val sock = activeSppSocket
+        activeSppSocket = null
+        sppReadJob?.cancel()
+        sppReadJob = null
+        runCatching { sock?.close() }
     }
 
     private fun resetSessionState() {
@@ -349,6 +746,9 @@ class MiBandBLEManager(private val context: Context) {
 
         txCodec.reset()
         rxCodecs.clear()
+        sppV2Codec.reset()
+        sppV1Codec.reset()
+        activeSppV1Wrap = SppV1ProtobufWrap.CHANNEL_OP1
         writeCharacteristic = null
         notifyCharacteristics = emptyList()
         negotiatedPayloadMtu = 20
@@ -359,6 +759,7 @@ class MiBandBLEManager(private val context: Context) {
         isProbing = false
         sessionHijackDetected = false
         sessionConfigReceived = false
+        sppV1VersionResponse = null
         interconnectOpen = false
         targetAppRef = null
         ccmTxCounter = 0L
@@ -368,6 +769,7 @@ class MiBandBLEManager(private val context: Context) {
 
         _state.update { st ->
             st.copy(
+                activeTransport = null,
                 deviceInfo = null,
                 activeCipherMode = null,
                 rxCipherMode = null,
@@ -474,7 +876,7 @@ class MiBandBLEManager(private val context: Context) {
         return sessionConfigReceived
     }
 
-    private suspend fun openL1Session() {
+    private suspend fun openL1Session(attempts: Int = 3, waitMs: Long = 2000L) {
         if (waitForSessionConfig(500L)) {
             log("Thiết bị chủ động gửi SessionConfig — kênh L1 đã mở.")
             delay(200L)
@@ -482,10 +884,10 @@ class MiBandBLEManager(private val context: Context) {
         }
 
         val req = MiWearFrameCodec.encodeSessionConfigRequest(0)
-        for (attempt in 1..3) {
-            log("TX SessionConfig(30B) lần $attempt/3...")
+        for (attempt in 1..attempts) {
+            log("TX SessionConfig(30B) lần $attempt/$attempts...")
             writeRawFrame(req, "SessionConfig($attempt)")
-            if (waitForSessionConfig(2000L)) {
+            if (waitForSessionConfig(waitMs)) {
                 log("Thiết bị đã phản hồi SessionConfig — kênh L1 đã mở.")
                 delay(200L)
                 return
@@ -494,28 +896,40 @@ class MiBandBLEManager(private val context: Context) {
         throw IllegalStateException("Thiết bị không mở phiên L1 (không nhận được SessionConfig). Hãy đóng hẳn Mi Fitness, đợi ~10 giây rồi kết nối lại.")
     }
 
-    // MARK: - miwear-auth (Step 1 / 2 / 3 with device_type=1 iOS to keep BLE V2 open)
-    private suspend fun performMiWearAuth(authKey: ByteArray, region: String) {
+    // MARK: - miwear-auth (Step 1 / 2 / 3; BLE uses device_type=1 iOS, Classic SPP uses device_type=0 Android)
+    private suspend fun performMiWearAuth(authKey: ByteArray, region: String, isClassicSpp: Boolean) {
         val phoneNonce = MiWearCrypto.randomBytes(16)
         var step2Packet: MiWearParsedPacket? = null
         var matchedVariant = MiWearAuthVariant.COMMAND_AUTH_FIELD30
 
-        for (variant in MiWearAuthVariant.entries) {
-            val step1 = MiWearProtobuf.buildAuthStep1(phoneNonce, variant)
-            log("TX Auth Step 1 [${variant.label}]: phoneNonce=${MiWearCrypto.hexString(phoneNonce, 6)}...")
-            sendPlainProtobuf(step1, "AuthStep1")
-            val candidate = runCatching {
-                waitForPacket(4000L, "Auth Step 2 [${variant.label}]") { pkt ->
-                    pkt.type == MiWearProtobuf.CommandType.ACCOUNT && pkt.subtype == 26
+        val wrapsToTry = if (activeTransport == ActiveTransportKind.CLASSIC_SPP_V1) {
+            SppV1ProtobufWrap.entries
+        } else {
+            listOf(SppV1ProtobufWrap.CHANNEL_OP1)
+        }
+
+        outer@ for (wrap in wrapsToTry) {
+            if (activeTransport == ActiveTransportKind.CLASSIC_SPP_V1) {
+                activeSppV1Wrap = wrap
+            }
+            for (variant in MiWearAuthVariant.entries) {
+                val step1 = MiWearProtobuf.buildAuthStep1(phoneNonce, variant)
+                val wrapTag = if (activeTransport == ActiveTransportKind.CLASSIC_SPP_V1) " [${wrap.label}]" else ""
+                log("TX Auth Step 1 [${variant.label}]$wrapTag: phoneNonce=${MiWearCrypto.hexString(phoneNonce, 6)}...")
+                sendPlainProtobuf(step1, "AuthStep1")
+                val candidate = runCatching {
+                    waitForPacket(3500L, "Auth Step 2 [${variant.label}]") { pkt ->
+                        pkt.type == MiWearProtobuf.CommandType.ACCOUNT && pkt.subtype == 26
+                    }
+                }.getOrNull()
+                if (candidate != null) {
+                    step2Packet = candidate
+                    matchedVariant = variant
+                    log("RX Auth Step 2 OK với ${variant.label}$wrapTag!")
+                    break@outer
+                } else {
+                    log("Chưa có phản hồi với ${variant.label}$wrapTag, thử biến thể kế tiếp...")
                 }
-            }.getOrNull()
-            if (candidate != null) {
-                step2Packet = candidate
-                matchedVariant = variant
-                log("RX Auth Step 2 OK với ${variant.label}!")
-                break
-            } else {
-                log("Chưa có phản hồi với ${variant.label}, thử biến thể kế tiếp...")
             }
         }
 
@@ -539,7 +953,11 @@ class MiBandBLEManager(private val context: Context) {
         }
 
         val encryptedNonces = MiWearCrypto.hmacSha256(keys.encKey, phoneNonce + watchNonce)
-        val devInfoProto = MiWearProtobuf.buildAuthDeviceInfo(phoneModel = "iPhone", apiLevel = 18.0f, region = region)
+        val devInfoProto = if (isClassicSpp) {
+            MiWearProtobuf.buildAuthDeviceInfo(phoneModel = "Android", apiLevel = 34.0f, region = region, deviceType = 0)
+        } else {
+            MiWearProtobuf.buildAuthDeviceInfo(phoneModel = "iPhone", apiLevel = 18.0f, region = region, deviceType = 1)
+        }
         val encryptedDevInfo = MiWearCrypto.aes128CCMEncrypt(
             plaintext = devInfoProto,
             key = keys.encKey,
@@ -547,7 +965,8 @@ class MiBandBLEManager(private val context: Context) {
             counter = 0L
         )
         val step3 = MiWearProtobuf.buildAuthStep3(encryptedNonces, encryptedDevInfo, matchedVariant)
-        log("TX Auth Step 3 [${matchedVariant.label}]: deviceType=iOS(1), ${encryptedDevInfo.size}B...")
+        val devTypeDesc = if (isClassicSpp) "Android(0)" else "iOS(1)"
+        log("TX Auth Step 3 [${matchedVariant.label}]: deviceType=$devTypeDesc, ${encryptedDevInfo.size}B...")
         sendPlainProtobuf(step3, "AuthStep3")
 
         val step3Result = waitForPacket(6000L, "Auth Step 3") { pkt ->
@@ -651,7 +1070,7 @@ class MiBandBLEManager(private val context: Context) {
                 log("THIRDPARTY_APP (type=20) HỖ TRỢ! Tìm thấy ${apps.size} QuickApp đã cài.")
             }.onFailure {
                 _state.update { it.copy(supportsThirdPartyApp = false) }
-                log("GetDeviceInfo OK nhưng THIRDPARTY_APP (type=20) không phản hồi (firmware Global stock có thể khóa cài .rpk qua BLE).")
+                log("GetDeviceInfo OK nhưng THIRDPARTY_APP (type=20) không phản hồi (firmware có thể khóa cài .rpk qua giao thức này).")
             }
         } finally {
             isProbing = false
@@ -685,7 +1104,7 @@ class MiBandBLEManager(private val context: Context) {
             throw IllegalStateException("Firmware không phản hồi THIRDPARTY_APP (type=20).")
         }
         if (sessionHijackDetected) {
-            throw IllegalStateException("Phát hiện Mi Fitness đang chạy nền chiếm phiên BLE. Hãy đóng hẳn Mi Fitness rồi kết nối lại.")
+            throw IllegalStateException("Phát hiện Mi Fitness đang chạy nền chiếm phiên Bluetooth. Hãy đóng hẳn Mi Fitness rồi kết nối lại.")
         }
 
         val meta = MiWearInstallSupport.parseRpkMetadata(data)
@@ -737,8 +1156,13 @@ class MiBandBLEManager(private val context: Context) {
             log("Bắt đầu truyền 1 khối Mass (${fragments.size} mảnh, op=1 Plain, 70ms/mảnh)...")
 
             fragments.forEachIndexed { idx, frag ->
-                val frame = txCodec.encodeDataFrame(MiWearChannel.MASS, MiWearOpcode.PLAIN, frag)
-                writeRawFrame(frame, "Mass(${idx + 1}/${fragments.size})", logVerbose = idx == 0 || idx + 1 == fragments.size)
+                sendChannelFrame(
+                    channel = MiWearChannel.MASS,
+                    opcode = MiWearOpcode.PLAIN,
+                    payload = frag,
+                    label = "Mass(${idx + 1}/${fragments.size})",
+                    logVerbose = idx == 0 || idx + 1 == fragments.size
+                )
                 val prog = (idx + 1).toFloat() / maxOf(1, fragments.size)
                 _state.update {
                     it.copy(
@@ -908,10 +1332,24 @@ class MiBandBLEManager(private val context: Context) {
         }
     }
 
-    // MARK: - TX Helpers (Serialized GATT Writes)
+    // MARK: - Unified TX Helpers (BLE GATT + Classic SPP V2 + Classic SPP V1)
+    private suspend fun sendChannelFrame(
+        channel: MiWearChannel,
+        opcode: MiWearOpcode,
+        payload: ByteArray,
+        label: String,
+        logVerbose: Boolean = true
+    ) {
+        val frame = if (activeTransport == ActiveTransportKind.CLASSIC_SPP_V1) {
+            MiWearSppV1Codec.encodeData(channel, opcode, payload, activeSppV1Wrap)
+        } else {
+            txCodec.encodeDataFrame(channel, opcode, payload)
+        }
+        writeRawFrame(frame, label, logVerbose)
+    }
+
     private suspend fun sendPlainProtobuf(protobuf: ByteArray, label: String) {
-        val frame = txCodec.encodeDataFrame(MiWearChannel.PROTOBUF, MiWearOpcode.PLAIN, protobuf)
-        writeRawFrame(frame, label)
+        sendChannelFrame(MiWearChannel.PROTOBUF, MiWearOpcode.PLAIN, protobuf, label)
     }
 
     private suspend fun sendEncryptedProtobuf(
@@ -939,11 +1377,24 @@ class MiBandBLEManager(private val context: Context) {
         if (mode.isEncrypted) {
             ccmTxCounter = (ccmTxCounter + 1L) and 0xFFFFFFFFL
         }
-        val frame = txCodec.encodeDataFrame(MiWearChannel.PROTOBUF, opcode, payload)
-        writeRawFrame(frame, label, logVerbose)
+        sendChannelFrame(MiWearChannel.PROTOBUF, opcode, payload, label, logVerbose)
     }
 
     private suspend fun writeRawFrame(frame: ByteArray, label: String, logVerbose: Boolean = true) {
+        val spp = activeSppSocket
+        if (spp != null) {
+            if (logVerbose) {
+                log("TX [SPP] $label (${frame.size}B): ${MiWearCrypto.hexString(frame, 20)}")
+            }
+            writeMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    spp.outputStream.write(frame)
+                    spp.outputStream.flush()
+                }
+            }
+            return
+        }
+
         val gatt = activeGatt ?: return
         val ch = writeCharacteristic ?: return
         val writeNoResp = (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
@@ -959,7 +1410,7 @@ class MiBandBLEManager(private val context: Context) {
             log("TX [${ch.uuid.toString().uppercase().take(8)}] $label (${frame.size}B, mtu=$mtu): ${MiWearCrypto.hexString(frame, 20)}")
         }
 
-        gattWriteMutex.withLock {
+        writeMutex.withLock {
             for (slice in slices) {
                 val def = CompletableDeferred<Boolean>().also { charWriteDeferred = it }
                 val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -989,12 +1440,16 @@ class MiBandBLEManager(private val context: Context) {
                 log("RX SessionConfig (${frame.body.size}B): ${MiWearCrypto.hexString(frame.body, 22)}")
                 sessionConfigReceived = true
                 scope.launch {
-                    writeRawFrame(MiWearFrameCodec.encodeAck(frame.sequence), "ACK-SessionConfig(${frame.sequence})")
+                    runCatching {
+                        writeRawFrame(MiWearFrameCodec.encodeAck(frame.sequence), "ACK-SessionConfig(${frame.sequence})")
+                    }
                 }
             }
             MiWearFrameType.DATA -> {
                 scope.launch {
-                    writeRawFrame(MiWearFrameCodec.encodeAck(frame.sequence), "ACK(${frame.sequence})", logVerbose = false)
+                    runCatching {
+                        writeRawFrame(MiWearFrameCodec.encodeAck(frame.sequence), "ACK(${frame.sequence})", logVerbose = false)
+                    }
                 }
                 if (frame.l2Channel != MiWearChannel.PROTOBUF) return
                 val rawPayload = frame.l2Payload
@@ -1006,7 +1461,7 @@ class MiBandBLEManager(private val context: Context) {
                     if (!isProbing && consecutiveDecryptFailures >= 2 && !sessionHijackDetected) {
                         sessionHijackDetected = true
                         _state.update { it.copy(sessionHijackDetected = true) }
-                        log("CẢNH BÁO: Mi Fitness chạy nền đang chiếm phiên BLE! Hãy đóng hẳn Mi Fitness rồi kết nối lại.")
+                        log("CẢNH BÁO: Mi Fitness chạy nền đang chiếm phiên Bluetooth! Hãy đóng hẳn Mi Fitness rồi kết nối lại.")
                     }
                     return
                 }
@@ -1175,7 +1630,7 @@ class MiBandBLEManager(private val context: Context) {
                     scope.launch {
                         runCatching { sendEncryptedProtobuf(MiWearProtobuf.buildPhoneAppStatus(ref, 1), "Auto-PhoneAppStatus(1)") }
                     }
-                    log("Band mở ${ref.packageName} → tự động trả 20/7 (connected).")
+                    log("Thiết bị mở ${ref.packageName} → tự động trả 20/7 (connected).")
                 }
             }
         }
@@ -1210,25 +1665,31 @@ class MiBandBLEManager(private val context: Context) {
     // MARK: - BluetoothGattCallback (API 26..35 Compatible)
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt != activeGatt) return
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 log("Đã kết nối GATT tới ${gatt.device?.name ?: "Xiaomi Band"}.")
                 connectDeferred?.complete(Unit)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                connectDeferred?.completeExceptionally(IllegalStateException("Mất kết nối GATT (status=$status)."))
-                if (gatt == activeGatt) {
-                    closeGattInternal()
-                    resetSessionState()
-                    _state.update { it.copy(connectionState = BandConnectionState.Disconnected) }
-                    log("Thiết bị đã ngắt kết nối BLE (status=$status).")
+                val pending = connectDeferred
+                if (pending != null && !pending.isCompleted) {
+                    pending.completeExceptionally(IllegalStateException("Mất kết nối GATT (status=$status)."))
+                    log("GATT ngắt trong lúc kết nối (status=$status).")
+                    return
                 }
+                closeGattInternal()
+                resetSessionState()
+                _state.update { it.copy(connectionState = BandConnectionState.Disconnected) }
+                log("Thiết bị đã ngắt kết nối BLE (status=$status).")
             }
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (gatt != activeGatt) return
             mtuDeferred?.complete(if (status == BluetoothGatt.GATT_SUCCESS) mtu else 23)
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (gatt != activeGatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 servicesDeferred?.complete(Unit)
             } else {
@@ -1237,10 +1698,12 @@ class MiBandBLEManager(private val context: Context) {
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (gatt != activeGatt) return
             descriptorWriteDeferred?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (gatt != activeGatt) return
             charWriteDeferred?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
@@ -1249,6 +1712,7 @@ class MiBandBLEManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (gatt != activeGatt) return
             onIncomingBytes(characteristic, value)
         }
 
@@ -1258,6 +1722,7 @@ class MiBandBLEManager(private val context: Context) {
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
+            if (gatt != activeGatt) return
             val value = characteristic.value ?: return
             onIncomingBytes(characteristic, value)
         }

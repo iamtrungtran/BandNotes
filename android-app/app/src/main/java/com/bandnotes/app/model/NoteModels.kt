@@ -144,12 +144,35 @@ data class PreparedBandNote(
     val bodyJsonBytes: ByteArray
 )
 
+enum class BandTransportMode(
+    val raw: String,
+    val label: String,
+    val subtitle: String
+) {
+    AUTO("auto", "Tự động", "Ưu tiên BLE cho Band, SPP cho Watch và tự động chuyển dự phòng"),
+    BLE("ble", "BLE (Band)", "BLE GATT FE95 (có dự phòng autoConnect khi status=147)"),
+    CLASSIC_SPP("spp", "SPP (Watch)", "Bluetooth Classic RFCOMM/SPP cho Watch S1 Pro / S2 / S3 / S4");
+
+    companion object {
+        fun fromRaw(raw: String?): BandTransportMode =
+            entries.firstOrNull { it.raw == raw } ?: AUTO
+    }
+}
+
+enum class ActiveTransportKind(val label: String) {
+    BLE_GATT("BLE GATT"),
+    BLE_GATT_AUTOCONNECT("BLE GATT (autoConnect)"),
+    CLASSIC_SPP_V2("Classic SPP V2 (A5A5)"),
+    CLASSIC_SPP_V1("Classic SPP V1 (BADCFE)")
+}
+
 data class BandProfile(
     val deviceAddress: String = "",
     val deviceName: String = "",
     val authKeyHex: String = "",
     val region: String = "CN",
-    val autoSyncEnabled: Boolean = true
+    val autoSyncEnabled: Boolean = true,
+    val transportMode: BandTransportMode = BandTransportMode.AUTO
 )
 
 data class BandManifestEntry(
@@ -182,7 +205,8 @@ data class DiscoveredBandDevice(
     val address: String,
     val name: String,
     val rssi: Int,
-    val isBondedOrConnected: Boolean
+    val isBondedOrConnected: Boolean,
+    val seenViaBleScan: Boolean = false
 )
 
 sealed class BandConnectionState {
@@ -200,7 +224,7 @@ sealed class BandConnectionState {
         get() = when (this) {
             Disconnected -> "Chưa kết nối"
             Scanning -> "Đang tìm thiết bị..."
-            Connecting -> "Đang kết nối BLE..."
+            Connecting -> "Đang kết nối Bluetooth..."
             Handshaking -> "Đang mở phiên L1..."
             Authenticating -> "Đang xác thực..."
             Ready -> "Đã kết nối"

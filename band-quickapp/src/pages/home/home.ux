@@ -1,20 +1,20 @@
 <template>
-  <div class="root">
-    <div class="header">
-      <text class="app-title">BandNotes</text>
+  <div class="root {{ rootClass }}">
+    <div class="header {{ headerClass }}">
+      <text class="app-title {{ titleSizeClass }}">BandNotes</text>
       <text class="count-badge">{{ filteredNotes.length }}</text>
     </div>
 
-    <div class="filter-row">
-      <div class="chip {{ activeFilter === '__ALL__' ? 'chip-active' : '' }}" onclick="selectAll">
-        <text class="chip-text {{ activeFilter === '__ALL__' ? 'chip-text-active' : '' }}">Tất cả</text>
+    <div class="filter-row {{ filterRowClass }}">
+      <div class="chip {{ chipSizeClass }} {{ activeFilter === '__ALL__' ? 'chip-active' : '' }}" onclick="selectAll">
+        <text class="chip-text {{ chipTextSizeClass }} {{ activeFilter === '__ALL__' ? 'chip-text-active' : '' }}">Tất cả</text>
       </div>
-      <div class="chip {{ activeFilter === '__PIN__' ? 'chip-active-pin' : '' }}" onclick="selectPin">
-        <text class="chip-text {{ activeFilter === '__PIN__' ? 'chip-text-pin' : '' }}">★ Ghim</text>
+      <div class="chip {{ chipSizeClass }} {{ activeFilter === '__PIN__' ? 'chip-active-pin' : '' }}" onclick="selectPin">
+        <text class="chip-text {{ chipTextSizeClass }} {{ activeFilter === '__PIN__' ? 'chip-text-pin' : '' }}">★ Ghim</text>
       </div>
     </div>
 
-    <div class="tag-bar" if="{{ tags.length > 0 }}" onclick="cycleTag">
+    <div class="tag-bar {{ tagBarClass }}" if="{{ tags.length > 0 }}" onclick="cycleTag">
       <text class="tag-bar-label">Thẻ:</text>
       <text class="tag-bar-value">{{ activeTagLabel }}</text>
       <text class="tag-bar-arrow">›</text>
@@ -22,26 +22,26 @@
 
     <div class="empty-box" if="{{ filteredNotes.length === 0 }}">
       <text class="empty-title">{{ emptyTitle }}</text>
-      <text class="empty-desc">Mở app BandNotes trên iPhone để đồng bộ văn bản lên đồng hồ.</text>
+      <text class="empty-desc">Mở app BandNotes trên điện thoại để đồng bộ văn bản lên đồng hồ.</text>
     </div>
 
-    <scroll class="note-scroll" scroll-y="true" if="{{ filteredNotes.length > 0 }}">
-      <div class="card" for="{{ (idx, item) in filteredNotes }}" onclick="openNote(idx)">
-        <div class="card-top" onclick="openNote(idx)">
+    <scroll class="note-scroll {{ scrollWidthClass }}" scroll-y="true" if="{{ filteredNotes.length > 0 }}">
+      <div class="card {{ cardWidthClass }}" for="{{ (idx, item) in filteredNotes }}" onclick="openNote(idx)">
+        <div class="card-top {{ innerWidthClass }}" onclick="openNote(idx)">
           <text class="pin-star" if="{{ item.pin === 1 }}" onclick="openNote(idx)">★</text>
-          <text class="card-title" onclick="openNote(idx)">{{ item.title }}</text>
+          <text class="card-title {{ cardTitleWidthClass }}" onclick="openNote(idx)">{{ item.title }}</text>
         </div>
-        <div class="card-meta" onclick="openNote(idx)">
+        <div class="card-meta {{ innerWidthClass }}" onclick="openNote(idx)">
           <text class="card-tag" if="{{ item.tag !== '' }}" onclick="openNote(idx)">#{{ item.tag }}</text>
           <text class="card-chars" onclick="openNote(idx)">{{ item.chars }} kt</text>
         </div>
       </div>
     </scroll>
 
-    <div class="footer">
-      <div class="sync-btn" onclick="openSync">
+    <div class="footer {{ footerClass }}">
+      <div class="sync-btn {{ syncBtnClass }}" onclick="openSync">
         <div class="dot {{ connected ? 'dot-on' : 'dot-off' }}"></div>
-        <text class="sync-btn-text">{{ connected ? 'Đã kết nối' : 'Đồng bộ' }}</text>
+        <text class="sync-btn-text {{ chipTextSizeClass }}">{{ connected ? 'Đã kết nối' : 'Đồng bộ' }}</text>
       </div>
     </div>
   </div>
@@ -52,6 +52,7 @@ import router from '@system.router'
 import { loadIndex, loadSyncStatus } from '../../common/noteStore'
 import { extractTags, filterNotes } from '../../common/storeCore'
 import { initInterconnect, subscribeSyncEvents } from '../../common/interconnectBridge'
+import { detectScreenMode } from '../../common/screenProfile'
 
 export default {
   private: {
@@ -63,10 +64,26 @@ export default {
     activeTagLabel: 'Chọn thẻ',
     emptyTitle: 'Chưa có văn bản',
     connected: false,
-    unsub: null
+    unsub: null,
+    rootClass: '',
+    headerClass: '',
+    titleSizeClass: '',
+    filterRowClass: '',
+    chipSizeClass: '',
+    chipTextSizeClass: '',
+    tagBarClass: '',
+    scrollWidthClass: '',
+    cardWidthClass: '',
+    innerWidthClass: '',
+    cardTitleWidthClass: '',
+    footerClass: '',
+    syncBtnClass: ''
   },
   onInit() {
     const self = this
+    detectScreenMode(mode => {
+      self.applyScreenMode(mode)
+    })
     initInterconnect()
     this.unsub = subscribeSyncEvents((evt, detail) => {
       if (evt === 'notes_updated' || evt === 'sync_complete') {
@@ -88,6 +105,37 @@ export default {
     if (this.unsub) {
       this.unsub()
       this.unsub = null
+    }
+  },
+  applyScreenMode(mode) {
+    if (mode === 'circle') {
+      this.rootClass = 'root-circle'
+      this.headerClass = 'header-compact'
+      this.titleSizeClass = 'app-title-compact'
+      this.filterRowClass = 'filter-row-compact'
+      this.chipSizeClass = 'chip-circle'
+      this.chipTextSizeClass = 'text-compact'
+      this.tagBarClass = 'tag-bar-compact'
+      this.scrollWidthClass = 'w-circle-scroll'
+      this.cardWidthClass = 'w-circle-card'
+      this.innerWidthClass = 'w-circle-inner'
+      this.cardTitleWidthClass = 'w-circle-title'
+      this.footerClass = 'footer-compact'
+      this.syncBtnClass = 'sync-btn-compact'
+    } else if (mode === 'rect') {
+      this.rootClass = 'root-rect'
+      this.headerClass = 'header-compact'
+      this.titleSizeClass = 'app-title-compact'
+      this.filterRowClass = 'filter-row-compact'
+      this.chipSizeClass = 'chip-rect'
+      this.chipTextSizeClass = 'text-compact'
+      this.tagBarClass = 'tag-bar-compact'
+      this.scrollWidthClass = ''
+      this.cardWidthClass = ''
+      this.innerWidthClass = ''
+      this.cardTitleWidthClass = ''
+      this.footerClass = 'footer-compact'
+      this.syncBtnClass = 'sync-btn-compact'
     }
   },
   refreshData() {
@@ -380,5 +428,84 @@ export default {
 .sync-btn-text {
   color: #d4d4d8;
   font-size: 14px;
+}
+
+/* Responsive overrides for Circular (Watch S1 Pro / S3 / S4) & Rectangular (Redmi Watch) */
+.root-circle {
+  padding-top: 16px;
+  padding-bottom: 14px;
+  padding-left: 22px;
+  padding-right: 22px;
+}
+
+.root-rect {
+  padding-top: 12px;
+  padding-bottom: 10px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.header-compact {
+  margin-bottom: 5px;
+}
+
+.app-title-compact {
+  font-size: 16px;
+}
+
+.filter-row-compact {
+  margin-bottom: 5px;
+}
+
+.chip-circle {
+  width: 68px;
+  height: 22px;
+  border-radius: 11px;
+}
+
+.chip-rect {
+  width: 82px;
+  height: 24px;
+  border-radius: 12px;
+}
+
+.text-compact {
+  font-size: 11px;
+}
+
+.tag-bar-compact {
+  height: 22px;
+  border-radius: 11px;
+  margin-bottom: 5px;
+}
+
+.w-circle-scroll {
+  width: 148px;
+}
+
+.w-circle-card {
+  width: 144px;
+  padding: 6px;
+  margin-bottom: 5px;
+  border-radius: 10px;
+}
+
+.w-circle-inner {
+  width: 132px;
+}
+
+.w-circle-title {
+  width: 114px;
+  font-size: 12px;
+}
+
+.footer-compact {
+  margin-top: 4px;
+}
+
+.sync-btn-compact {
+  width: 112px;
+  height: 22px;
+  border-radius: 11px;
 }
 </style>

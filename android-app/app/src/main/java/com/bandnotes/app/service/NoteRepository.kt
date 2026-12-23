@@ -3,6 +3,7 @@ package com.bandnotes.app.service
 import android.content.Context
 import com.bandnotes.app.model.BandProfile
 import com.bandnotes.app.model.BandRenderMode
+import com.bandnotes.app.model.BandTransportMode
 import com.bandnotes.app.model.NoteItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,7 +95,8 @@ class NoteRepository(private val context: Context) {
                     deviceName = obj.optString("deviceName", ""),
                     authKeyHex = obj.optString("authKeyHex", ""),
                     region = obj.optString("region", "CN"),
-                    autoSyncEnabled = obj.optBoolean("autoSyncEnabled", true)
+                    autoSyncEnabled = obj.optBoolean("autoSyncEnabled", true),
+                    transportMode = BandTransportMode.fromRaw(obj.optString("transportMode", "auto"))
                 )
             }
         }
@@ -185,6 +187,7 @@ class NoteRepository(private val context: Context) {
             put("authKeyHex", p.authKeyHex)
             put("region", p.region)
             put("autoSyncEnabled", p.autoSyncEnabled)
+            put("transportMode", p.transportMode.raw)
         }
         runCatching { profileFile.writeText(obj.toString()) }
     }

@@ -12,7 +12,8 @@ import {
   removeIndexEntry,
   computeStorageStats,
   buildManifestItems,
-  normalizeReaderBlocks
+  normalizeReaderBlocks,
+  classifyScreenMode
 } from '../src/common/storeCore.js'
 
 test('decodeBase64ToUtf8 handles Vietnamese text and emojis accurately', () => {
@@ -95,4 +96,13 @@ test('normalizeReaderBlocks handles v2 Markdown blocks, tables, and legacy v1 pa
   assert.equal(v1Blocks.length, 2)
   assert.equal(v1Blocks[0].t, 'p')
   assert.equal(v1Blocks[0].x, 'Đoạn cũ 1')
+})
+
+test('classifyScreenMode distinguishes pill bands, rectangular watches, and circular watches', () => {
+  assert.equal(classifyScreenMode({ windowWidth: 192, windowHeight: 490, screenShape: 'rect' }), 'pill')
+  assert.equal(classifyScreenMode({ windowWidth: 212, windowHeight: 520, screenShape: 'rect' }), 'pill')
+  assert.equal(classifyScreenMode({ windowWidth: 336, windowHeight: 480, screenShape: 'rect' }), 'rect')
+  assert.equal(classifyScreenMode({ windowWidth: 466, windowHeight: 466, screenShape: 'circle' }), 'circle')
+  assert.equal(classifyScreenMode({ windowWidth: 480, windowHeight: 480 }), 'circle')
+  assert.equal(classifyScreenMode(null), 'pill')
 })
